@@ -22,6 +22,7 @@ public static class ClaudeClipboardBridge
     static uint sequence;
     static bool ready;
     static StreamWriter log;
+    static readonly bool ShareFiles = Environment.GetEnvironmentVariable("CLAUDE_NO_FILE_PASTE") != "1";
 
     static void Log(string text) { log.WriteLine(DateTime.Now.ToString("s") + " " + text); log.Flush(); }
     static string Hash(string kind, byte[] data)
@@ -61,7 +62,8 @@ public static class ClaudeClipboardBridge
     }
     static void Send(Process peer, string kind, byte[] bytes)
     {
-        var line = Json.Serialize(new { kind = kind, data = bytes == null ? "" : Convert.ToBase64String(bytes), revision = revision + 1 });
+        var line = Json.Serialize(new { kind = kind, data = bytes == null ? "" : Convert.ToBase64String(bytes),
+                                        revision = revision + 1, files = ShareFiles });
         // Bound writes if a detached Linux reader dies or stops consuming.
         var write = peer.StandardInput.WriteLineAsync(line);
         if (!write.Wait(15000)) throw new TimeoutException("Clipboard write timed out");
@@ -100,14 +102,54 @@ public static class ClaudeClipboardBridge
             sequence = after;
         }
     }
+    static void SetFiles(DataObject data, object[] names)
+    {
+        // The peer can supply only relative names, never a Windows drive,
+        // network server or distro. Explorer reads the contents on paste.
+        const string home = @"\\wsl.localhost\Claude-WSL\home\claude";
+        if (!ShareFiles || names == null || names.Length == 0 || names.Length > 4096)
+            throw new InvalidDataException("Invalid file list");
+        var paths = new string[names.Length];
+        var checkedPaths = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < paths.Length; ++i)
+        {
+            string path = home;
+            string name = names[i] as string;
+            if (String.IsNullOrEmpty(name) || name.Length > 4096)
+                throw new InvalidDataException("Invalid relative path");
+            foreach (string part in name.Split('/'))
+            {
+                if (part.Length == 0 || part.Length > 255 || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal) ||
+                    Regex.IsMatch(part, @"\A(CON|PRN|AUX|NUL|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]) *(?:\.|\z)",
+                                  RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    throw new InvalidDataException("Invalid file name");
+                path += @"\" + part;
+                if (checkedPaths.Add(path) &&
+                    (File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0)
+                    throw new InvalidDataException("Unsupported file type");
+            }
+            paths[i] = path;
+        }
+        data.SetData(DataFormats.FileDrop, false, paths);
+        data.SetData("Preferred DropEffect", false, new MemoryStream(BitConverter.GetBytes(1))); // COPY
+        data.SetData("Claude-WSL.XfceFiles", false, new MemoryStream(new byte[] { 1 }));
+    }
     static void Receive(Dictionary<string, object> message, string kind)
     {
         object number = message["base"];
         if (!(number is int || number is long) || Convert.ToInt64(number) != revision) return;
-        var bytes = Convert.FromBase64String((string)message["data"]);
         var data = new DataObject();
-        if (kind == "text")
+        if (kind == "files")
         {
+            SetFiles(data, message["paths"] as object[]);
+            // A large list can take time to validate over the WSL share.
+            if (sequence != GetClipboardSequenceNumber()) return;
+            Clipboard.SetDataObject(data, true, 5, 100);
+        }
+        else if (kind == "text")
+        {
+            var bytes = Convert.FromBase64String((string)message["data"]);
             var text = new UTF8Encoding(false, true).GetString(bytes);
             if (text.IndexOf('\0') >= 0) throw new InvalidDataException("Invalid text");
             data.SetText(text, TextDataFormat.UnicodeText);
@@ -115,6 +157,7 @@ public static class ClaudeClipboardBridge
         }
         else if (kind == "image")
         {
+            var bytes = Convert.FromBase64String((string)message["data"]);
             using (var png = new MemoryStream(bytes))
             using (var image = Image.FromStream(png))
             using (var bitmap = new Bitmap(image))

@@ -55,6 +55,19 @@ if ($Peer) {
                 '{"kind":"text","base":1,"data":"!"}', '{"kind":"text","base":1,"data":"/w=="}',
                 '{"kind":"text","base":1,"data":"b2s="}') { [Console]::WriteLine($line) }
         Wait-ForMarker 'received'
+        if (!$first.files) { throw 'Missing file capability' }
+        foreach ($line in '{"kind":"files","base":0,"paths":["stale"]}',
+                '{"kind":"files","base":1,"paths":["ok","../outside"]}',
+                '{"kind":"files","base":1,"paths":["C:/Windows"]}',
+                '{"kind":"files","base":1,"paths":["\\\\server\\share"]}',
+                '{"kind":"files","base":1,"paths":["dir/file:stream"]}',
+                '{"kind":"files","base":1,"paths":["dir/NUL.txt"]}',
+                '{"kind":"files","base":1,"paths":["dir./bad"]}',
+                '{"kind":"files","base":1,"paths":["link/child"]}',
+                '{"kind":"files","base":1,"paths":["dir/\u6587 a.txt","folder"]}') {
+            [Console]::WriteLine($line)
+        }
+        Wait-ForMarker 'files'
         exit 7
     }
     if ($attempt -ne 1 -or $first.kind -ne 'init' -or $first.data) { throw 'Reconnect replayed contents' }
@@ -73,12 +86,15 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('xfce-pipe-' + [Guid]::NewGuid(
 [void][IO.Directory]::CreateDirectory($fixture)
 $env:XFCE_PIPE_FIXTURE = $fixture
 $env:XFCE_PIPE_SCRIPT = $PSCommandPath
+$savedDisable = $env:CLAUDE_NO_FILE_PASTE
+$env:CLAUDE_NO_FILE_PASTE = '0'
 try {
     # Replace only external I/O in the test copy. Exercise the production
     # handshake, polling, deserialization, retry and exit paths.
     $mock = $source.Replace('class ClaudeClipboardBridge', 'class TestBridge')
     $mock = $mock.Replace('TotalSeconds > 45', 'TotalSeconds > (Environment.GetEnvironmentVariable("XFCE_NOTICE_SUFFIX") == "-silent" ? 1 : 45)')
     $mock = $mock.Replace('Clipboard.', 'TestClipboard.').Replace('= GetClipboardSequenceNumber()', '= TestClipboard.Sequence()')
+    $mock = $mock.Replace('File.GetAttributes(', 'TestClipboard.Attributes(')
     $mock = $mock.Replace('MessageBox.Show(', 'TestClipboard.Notice(').Replace('{ 1000, 2500, 5000 }', '{ 50, 100, 150 }')
     $mock = [regex]::Replace($mock, '(?s)FileName = Path.Combine\(.*? \+ command,', @'
 FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"),
@@ -95,6 +111,10 @@ public static class TestClipboard
     static string Marker(string name) { return Path.Combine(Environment.GetEnvironmentVariable("XFCE_PIPE_FIXTURE"), name); }
     public static uint Sequence() { return (uint)(File.Exists(Marker("copy")) ? 12 : File.Exists(Marker("received")) ? 11 : 10); }
     public static int Writes;
+    public static FileAttributes Attributes(string path)
+    {
+        return path.EndsWith(@"\link") ? FileAttributes.ReparsePoint : FileAttributes.Normal;
+    }
     static int busy;
     public static void Notice(string text, string title, MessageBoxButtons buttons, MessageBoxIcon icon)
     {
@@ -114,6 +134,16 @@ public static class TestClipboard
             throw new ExternalException("test contention");
         }
         Writes++;
+        if (data.GetDataPresent(DataFormats.FileDrop, false))
+        {
+            var paths = data.GetFileDropList();
+            var effect = (MemoryStream)data.GetData("Preferred DropEffect", false);
+            const string home = @"\\wsl.localhost\Claude-WSL\home\claude\";
+            if (paths.Count == 2 && paths[0] == home + "dir\\\u6587 a.txt" && paths[1] == home + "folder" &&
+                data.GetDataPresent("Claude-WSL.XfceFiles", false) && BitConverter.ToUInt32(effect.ToArray(), 0) == 1)
+                File.WriteAllText(Marker("files"), "1");
+            return;
+        }
         if (data.GetText(TextDataFormat.UnicodeText) == "ok") File.WriteAllText(Marker("received"), "1");
     }
 }
@@ -124,7 +154,7 @@ public static class TestClipboard
     $log = Join-Path $fixture 'bridge.log'
     if ([Fixture.TestBridge]::Run('desktop', $log) -ne 0) { throw 'Desktop exited unexpectedly' }
     $lines = Get-Content -LiteralPath $log -Raw
-    if ([Fixture.TestClipboard]::Writes -ne 1 -or $lines -notmatch 'Skipped busy' -or $lines -notmatch 'Reconnected' -or $lines -match 'b2s=|YWJj|broken') {
+    if ([Fixture.TestClipboard]::Writes -ne 2 -or $lines -notmatch 'Skipped busy' -or $lines -notmatch 'Reconnected' -or $lines -match 'b2s=|YWJj|broken|folder|outside') {
         throw 'Invalid frame handling, logging or reconnection failed'
     }
     if (@(Get-ChildItem -LiteralPath $fixture -Filter 'attempt-*').Count -ne 2) { throw 'Unexpected reconnect count' }
@@ -147,6 +177,7 @@ public static class TestClipboard
     }
     throw
 } finally {
+    $env:CLAUDE_NO_FILE_PASTE = $savedDisable
     Remove-Item Env:XFCE_PIPE_FIXTURE,Env:XFCE_PIPE_SCRIPT,Env:XFCE_NOTICE_SUFFIX -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $fixture -File | Remove-Item -Force
     Remove-Item -LiteralPath $fixture
