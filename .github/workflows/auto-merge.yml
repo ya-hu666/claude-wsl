@@ -1,0 +1,41 @@
+name: Auto-merge maintainer PRs
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  enable:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      (github.event.pull_request.user.id == 207642661 ||
+       github.event.pull_request.user.id == 343798282) &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Use only GitHub metadata. Never check out or run PR code here.
+      - name: Enable auto-merge for ya-hu666 or magicfrank608-debug
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          pr=$(gh api "$repo/pulls/$PR")
+          jq -e --arg sha "$HEAD_SHA" '
+            .state == "open" and .draft == false and .base.ref == "main" and
+            .head.repo.id == .base.repo.id and .head.sha == $sha and
+            .auto_merge == null
+          ' <<<"$pr" >/dev/null || exit 0
+          author=$(jq -r '.user.login' <<<"$pr")
+          permission=$(gh api "$repo/collaborators/$author/permission" --jq .permission)
+          [[ "$permission" == admin ]] || exit 0
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$HEAD_SHA"
