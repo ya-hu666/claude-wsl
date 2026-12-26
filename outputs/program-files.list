@@ -1,4 +1,5 @@
 .gitattributes
+.github/workflows/auto-merge.yml
 .github/workflows/test.yml
 .gitignore
 Claude-WSL.cmd
