@@ -254,6 +254,7 @@ Claude Code / Claude Desktop / Firefox → 出口守卫 → 可选的中转节�
 - 订阅节点的域名由 Windows 直接向公共 DNS 查询，其他域名都在固定出口之后解析。
 - 订阅每天更新一次，从 Clash Verge 导入的配置也会每天重新读取。更新失败时继续使用原来的节点。用“选择配置文件”导入的不会自动更新。
 - 策略组保留原来的成员顺序和节点间的链式关系（`dialer-proxy`）。组里的“直连”会去掉，避免露出真实 IP。手动选择类（select）的组固定使用第一个成员。
+- 策略组可通过 `use` 引用订阅中内嵌的节点提供器（`type: inline`）。这些前置节点不会单独参与自动选线。外部 HTTP 和文件提供器不会被加载。
 - 固定出口不能代替服务商的使用条款和地区限制。
 
 默认时区为 UTC。要修改，在 `maintenance` 里运行 `echo Asia/Tokyo > /etc/claude-workspace/timezone`，新开的窗口生效。

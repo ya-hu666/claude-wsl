@@ -1,4 +1,4 @@
-// node work/tests/test-mihomo.cjs MIHOMO   (Linux; checks routes through policy groups with the real proxy)
+// node work/tests/test-mihomo.cjs MIHOMO   (checks routes through policy groups with the real proxy)
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -57,18 +57,24 @@ async function main() {
   const node = (name, port, extra = '') => `  - {name: "${name}", type: socks5, server: 127.0.0.1, port: ${port}${extra}}`;
   const content = Buffer.from(['proxies:', node('剩余流量：1 GB', 9), node('JP (A05) x0.01', jp.port), node('VPS dead', blocked, ', dialer-proxy: "JP (A05) x0.01"'),
     node('VPS via JP', vps.port, ', dialer-proxy: "JP (A05) x0.01"'), '  - {name: Local, type: direct}',
+    node('VPS via provider', vps.port, ', dialer-proxy: Entry'),
+    'proxy-providers:', '  Relays:', '    type: inline', '    payload:',
+    '    ' + node('Bypass', 9), '    ' + node('Relay', jp.port),
     'proxy-groups:',
+    '  - {name: Entry, type: select, use: [Relays], filter: "^Relay$"}',
     '  - {name: RackNerd VPN, type: select, proxies: [DIRECT, RackNerd Auto, VPS via JP]}',
     `  - {name: RackNerd Auto, type: fallback, url: "${url}", interval: 300, timeout: 1500, proxies: [Local, VPS dead, VPS via JP]}`].join('\n'));
 
   const found = await subscription.readContent(exe, content);
-  assert.deepEqual(found.nodes.map(n => n.name), ['JP (A05) x0.01', 'VPS dead', 'VPS via JP']);
-  assert.deepEqual(found.groups, [{ name: 'RackNerd VPN', type: 'select', count: 2 }, { name: 'RackNerd Auto', type: 'fallback', count: 2 }]);
+  assert.deepEqual(found.nodes.map(n => n.name), ['JP (A05) x0.01', 'VPS dead', 'VPS via JP', 'VPS via provider']);
+  assert.deepEqual(found.groups, [{ name: 'Entry', type: 'select', count: 1 },
+    { name: 'RackNerd VPN', type: 'select', count: 2 }, { name: 'RackNerd Auto', type: 'fallback', count: 2 }]);
 
   const { stage } = require('../../panel/config.cjs');
+  const loopback = Object.entries(os.networkInterfaces()).find(([, addrs]) => addrs.some(a => a.address === '127.0.0.1'))[0];
   const through = async (label, value, expected) => {
     stage(root, { nodes: [], egressIp: '', ...value }, true, { name: 'test.yaml', content, ...found });
-    const made = spawnSync(process.execPath, [path.join(root, 'runtime/prepare-proxy.cjs'), '127.0.0.1', '127.0.0.1', 'lo'], { encoding: 'utf8' });
+    const made = spawnSync(process.execPath, [path.join(root, 'runtime/prepare-proxy.cjs'), '127.0.0.1', '127.0.0.1', loopback], { encoding: 'utf8' });
     assert.equal(made.status, 0, made.stderr);
     const child = spawn(exe, ['-d', dir, '-f', path.join(dir, 'config.yaml')], { stdio: ['ignore', 'pipe', 'inherit'] });
     let log = '';
@@ -93,6 +99,8 @@ async function main() {
   await through('a fallback group skips the dead line', { subscription: { node: '' }, exit: { type: 'subscription', node: 'RackNerd Auto' } }, vpsChain);
   await through('a nested group never leaves directly', { subscription: { node: '' }, exit: { type: 'subscription', node: 'RackNerd VPN' } }, vpsChain);
   await through('a group before a separate fixed exit', { subscription: { node: 'RackNerd Auto' }, exit: fixed }, [`jp>${vps.port}`, `vps>${exit.port}`, `exit>${site}`]);
+  await through('an inline provider before a separate fixed exit', { subscription: { node: 'VPS via provider' }, exit: fixed },
+    [`jp>${vps.port}`, `vps>${exit.port}`, `exit>${site}`]);
   await through('automatic selection with chained nodes', { subscription: { node: '' }, exit: fixed }, [`exit>${site}`]);
   for (const s of sockets) s.destroy();
   for (const s of [web, silent, jp.server, vps.server, exit.server]) s.close();
