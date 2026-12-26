@@ -114,7 +114,7 @@ jobs:
       - uses: actions/checkout@v5
         if: matrix.case == 'update' || matrix.case == 'replace'
         with:
-          repository: ya-hu666/claude-wsl
+          repository: Claude-WSL2/claude-wsl
           ref: 74529c97344c90125c3c8c53e6b2e7aa6d5a2ad2
           path: old
       - name: Installation of the first public version

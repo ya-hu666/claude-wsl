@@ -14,7 +14,7 @@ Claude Code / 浏览器 → 只有回环的网络空间 → 出口守卫 → 订
 
 全程不用命令行。你需要一台 x64 的 Windows 10 或 11 电脑、一个代理订阅链接（和 Clash Verge 用的一样），以及一个固定 IP。固定 IP 可以是单独买的 SOCKS5 或 HTTP 代理，也可以是订阅里的某个节点或策略组。
 
-1. 下载 **[Claude-WSL 压缩包](https://github.com/ya-hu666/claude-wsl/archive/refs/heads/main.zip)**，解压到一个长期保留的文件夹。
+1. 下载 **[Claude-WSL 压缩包](https://github.com/Claude-WSL2/claude-wsl/archive/refs/heads/main.zip)**，解压到一个长期保留的文件夹。
 2. 双击 **`Claude-WSL.cmd`**，浏览器会打开操作界面。如果 Windows 提示“已保护你的电脑”，点“更多信息”，再点“仍要运行”。
 3. 粘贴**订阅链接**，点“读取订阅”。策略组是在 Clash Verge 里自己加的，就改点“从 Clash Verge 导入”。
 4. 把固定 IP 供应商给的信息粘贴到“快速填写”，核对最终出口 IP。
