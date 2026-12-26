@@ -34,7 +34,7 @@ $backups = Join-Path $env:LOCALAPPDATA 'Claude-WSL-Backup'
 $pending = Join-Path $backups 'pending.json'  # A backup that still has to be restored
 $record = Join-Path $root 'runtime/components.json'  # What is installed, for the panel
 $oldFolders = Join-Path $root 'runtime/old-folders.json'  # Copies in other folders, noted by the panel
-$personal = 'projects', '.claude', '.claude.json', '.gitconfig', '.ssh'
+$personal = 'projects', 'ClipboardFiles', '.claude', '.claude.json', '.gitconfig', '.ssh'
 $stage = '/var/lib/claude-workstation-rebuild/source'
 $wsl = Join-Path $env:SystemRoot 'System32/wsl.exe'
 
@@ -260,7 +260,7 @@ function Backup-Personal {
         while (($count = $gzip.Read($buffer, 0, $buffer.Length)) -gt 0) { $size += $count }
     } finally { $file.Dispose() }
     if ($size -lt 1024) { throw '备份是空的，旧版没有改动。' }
-    Write-Host ('已备份项目、Claude 登录状态和 Git 设置（{0:N1} MB）：{1}' -f ($size / 1MB), $archive)
+    Write-Host ('已备份项目、ClipboardFiles、Claude 登录状态和 Git 设置（{0:N1} MB）：{1}' -f ($size / 1MB), $archive)
     $archive
 }
 function Restore-Personal([string]$Archive) {
@@ -272,7 +272,7 @@ function Restore-Personal([string]$Archive) {
     finally { $process.StandardInput.BaseStream.Dispose(); $file.Dispose() }
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "恢复失败，备份仍在 ${Archive}：$($errors.Result)" }
-    Write-Host '已恢复项目、Claude 登录状态和 Git 设置。'
+    Write-Host '已恢复项目、ClipboardFiles、Claude 登录状态和 Git 设置。'
 }
 # A backup that a stopped reinstallation still has to restore.
 function Get-PendingBackup {
@@ -533,7 +533,18 @@ function Update-Distribution {
     Invoke-Guest (@('/usr/bin/python3', "$stage/work/rebuild/guest/deploy.py", 'install', '--adopt') + $add) '更新失败。旧文件的备份在 /var/backups/claude-wsl。'
 }
 
+$pasteOwned = $false
+$pasteLock = $null
 try {
+    # Only the Windows clipboard listener owns this session mutex. Independent
+    # Linux test distributions can run setup concurrently.
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
+        !$CheckOnly -and !$Json -and !$ProxyOnly -and !$Adopt) {
+        $pasteLock = [Threading.Mutex]::new($false, 'Local\ClaudeWSL-FilePaste')
+        try { $pasteOwned = $pasteLock.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $pasteOwned = $true }
+        if (!$pasteOwned) { throw '正在粘贴文件或维护环境，请稍后重试。' }
+    }
     if ($ProxyOnly) { $null = New-Item -ItemType Directory -Force -Path $downloads; Install-Proxy; exit 0 }
     if ($Adopt) { Copy-OldSettings; exit 0 }
     if ($RemoveOld) {
@@ -594,4 +605,7 @@ try {
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
+} finally {
+    if ($pasteOwned) { $pasteLock.ReleaseMutex() }
+    if ($pasteLock) { $pasteLock.Dispose() }
 }

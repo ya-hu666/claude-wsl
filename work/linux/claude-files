@@ -5,6 +5,9 @@ if [[ "$EUID" == 0 || ! -r /run/claude-workspace/netns-id ]] ||
     printf 'Use the Claude-WSL launcher to open the local file manager.\n' >&2
     exit 1
 fi
+if [[ "${CLAUDE_XFCE_TRIAL:-}" == 1 ]]; then
+    exec /usr/local/libexec/claude_trial_launch.py /usr/local/bin/claude-files "$@"
+fi
 source /etc/claude-workspace/profile.sh
 export GDK_BACKEND=x11
 export XDG_RUNTIME_DIR=/run/claude-workspace/input-method

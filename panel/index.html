@@ -89,6 +89,9 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
   </div>
   <div class="actions gap" id="beginRow" hidden><button type="button" class="main" id="begin"></button></div>
   <div id="launch" class="launch" hidden></div>
+<p id="xfceStatus" class="dim" role="status" hidden></p>
+<p id="importHint" class="dim" hidden>在 Xfce 中直接粘贴截图可得到图片。用面板导入截图或文件会保存到 ~/Downloads/Imports，并尝试复制 Linux 路径。导入项目则保存在 ~/projects。</p>
+  <p class="dim" id="pasteHint" hidden>文件粘贴试用：在资源管理器复制文件或文件夹，切到 Linux 窗口按 Ctrl+V，终端按 Ctrl+Shift+V。剪切会在校验成功后由资源管理器移除原件。</p>
   <details id="factsBox" hidden><summary>检测详情</summary><dl id="facts"></dl></details>
 </section>
 
@@ -165,7 +168,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
 
 <dialog id="ask" aria-labelledby="askTitle">
   <h2 id="askTitle">删除并重新安装</h2>
-  <p>会先备份<strong>项目、Claude 登录状态、Git 和 SSH 设置</strong>，装好后自动恢复。</p>
+  <p>会先备份<strong>项目、ClipboardFiles、Claude 登录状态、Git 和 SSH 设置</strong>，装好后自动恢复。</p>
   <p class="bad">其他文件会永久丢失，例如下载目录和数据库。所有 WSL 程序都会关闭，包括 Docker Desktop，请先保存工作。</p>
   <p class="dim">备份含登录信息，保存在 %LOCALAPPDATA%\Claude-WSL-Backup。确认新环境正常后，请自行删除。</p>
   <label class="check"><input type="checkbox" id="askOk">我已保存工作，可以删除旧环境</label>
@@ -179,7 +182,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
   <p id="dropWarn">你还没有沿用旧版设置。现在卸载，代理要重新填写。想保留就先取消，点“沿用旧版设置”。</p>
   <label class="check" id="dropLinuxRow"><input type="checkbox" id="dropLinux"><span>完整删除：连 Linux 环境一起删除<small id="dropShared"></small></span></label>
   <div id="dropMore" hidden>
-    <label class="check"><input type="checkbox" id="dropBackup"><span>先备份项目、Claude 登录状态、Git 和 SSH 设置<small>保存在 %LOCALAPPDATA%\Claude-WSL-Backup，里面有登录信息。以后安装时会自动恢复。</small></span></label>
+    <label class="check"><input type="checkbox" id="dropBackup"><span>先备份项目、ClipboardFiles、Claude 登录状态、Git 和 SSH 设置<small>保存在 %LOCALAPPDATA%\Claude-WSL-Backup，里面有登录信息。以后安装时会自动恢复。</small></span></label>
     <p class="bad">Linux 里安装的程序和没有备份的文件会永久丢失，例如下载目录和数据库。</p>
     <label class="check"><input type="checkbox" id="dropOk">我已保存工作，可以删除 Linux 环境</label>
   </div>
@@ -190,7 +193,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
 <dialog id="remove" aria-labelledby="removeTitle">
   <h2 id="removeTitle">卸载 Claude-WSL</h2>
   <p>会删除 Linux 环境和里面的所有程序、代理设置、防火墙规则和桌面快捷方式。最后会请求管理员权限，请点“是”。</p>
-  <label class="check"><input type="checkbox" id="removeBackup" checked><span>先备份项目、Claude 登录状态、Git 和 SSH 设置<small>保存在 %LOCALAPPDATA%\Claude-WSL-Backup，里面有登录信息。以后重新安装时会自动恢复。</small></span></label>
+  <label class="check"><input type="checkbox" id="removeBackup" checked><span>先备份项目、ClipboardFiles、Claude 登录状态、Git 和 SSH 设置<small>保存在 %LOCALAPPDATA%\Claude-WSL-Backup，里面有登录信息。以后重新安装时会自动恢复。</small></span></label>
   <p class="bad">没有备份的文件会永久丢失，例如下载目录和数据库。以前的备份不会删除。</p>
   <label class="check"><input type="checkbox" id="removeOk">我已保存工作，可以卸载</label>
   <div class="actions end"><button type="button" id="removeNo">取消</button><button type="button" class="danger" id="removeYes" disabled>卸载</button></div>
@@ -348,6 +351,9 @@ function buttons(s = last) {
   $('newsGo').disabled = $('check').disabled = locked;
   $('subLoad').disabled = $('verge').disabled = $('pick').disabled = $('subUpdate').disabled = locked;
   $('launch').hidden = !usable;
+  $('importHint').hidden = !usable || !env?.installed?.includes('desktop');
+  $('xfceStatus').hidden = !usable || !env?.installed?.includes('desktop');
+  $('pasteHint').hidden = !usable;
   for (const b of $('launch').children) b.disabled = locked;
 }
 
@@ -433,8 +439,39 @@ function button(text, kind, action) {
   b.type = 'button'; b.textContent = text; b.className = kind; b.onclick = action;
   return b;
 }
+function showXfce(state, opening = false) {
+  if (!state) return;
+  const parts = ['Xfce'];
+  if (state.windows != null) parts.push(state.windows ? 'Windows 支持重连' : 'Windows 兼容模式');
+  if (state.matches != null) parts.push(state.matches ? 'Linux 文件一致' : 'Linux 文件不一致，请保存工作后更新环境');
+  const session = {
+    stopped: '发行版未运行', closed: '桌面未打开', legacy: '旧会话，保存工作后重新打开以使用新版',
+    ready: '桌面可用', starting: '正在打开桌面', degraded: '未确认面板和桌面就绪，请检查窗口',
+    unknown: '无法检查桌面状态'
+  };
+  const clipboard = { connected: '剪贴板已连接', waiting: '剪贴板等待连接', offline: '剪贴板暂不可用', legacy: '剪贴板兼容模式' };
+  parts.push(opening && ['closed','stopped'].includes(state.session) ? '正在检查网络或启动桌面' : session[state.session]);
+  if (clipboard[state.clipboard]) parts.push(clipboard[state.clipboard]);
+  $('xfceStatus').textContent = parts.join(' · ');
+}
+let xfceWatch = 0;
+async function watchXfce() {
+  const watch = ++xfceWatch;
+  const end = Date.now() + 60000;
+  while (watch === xfceWatch && !dead) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    if (watch !== xfceWatch || dead || document.hidden) return;
+    let state;
+    try { state = await api('xfce'); } catch { state = { session: 'unknown' }; }
+    if (watch !== xfceWatch) return;
+    const opening = Date.now() < end;
+    showXfce(state, opening);
+    if (!opening || state.session === 'unknown' || (state.session === 'ready' && state.clipboard !== 'waiting')) return;
+  }
+}
 async function loadEnvironment() {
   try { env = await api('environment'); } catch (e) { return say(e.message, 'bad'); }
+  showXfce(env.xfce);
   const bad = env.checks.filter(c => !c.ok && !c.later);
   $('env').hidden = !bad.length;
   $('envList').replaceChildren(...bad.map(c => {
@@ -462,6 +499,14 @@ async function loadEnvironment() {
     return label;
   }));
   $('launch').replaceChildren(...LAUNCH.filter(l => !have ? l[2] === 'core' : have.includes(l[2])).map(([name, text, , kind]) => button(text, kind || '', async () => {
+    if (name === 'trial') {
+      const center = [Math.round(window.screenX + window.outerWidth / 2), Math.round(window.screenY + window.outerHeight / 2)];
+      if ((await act('open', { name, center }))?.ok) {
+        $('xfceStatus').textContent = 'Xfce · 正在查找窗口或检查网络…';
+        watchXfce();
+      }
+      return;
+    }
     if ((await act('open', { name }))?.ok) say(name === 'paste' || name === 'export' ? '请看弹出的窗口。' : name.startsWith('import') ? '请在弹出的窗口中选择。导入后的位置会显示在黑色窗口里，看完按任意键关闭。' : '正在打开，第一次可能需要半分钟。', 'ok');
   })));
   last ? showStatus(last) : buttons();
@@ -688,7 +733,12 @@ loadConfig().catch(e => say(e.message, 'bad'));
 poll(); setInterval(() => { if (last?.job?.running) poll(); }, 1000); setInterval(poll, 5000);
 loadEnvironment();
 loadUpdate();
-document.addEventListener('visibilitychange', () => poll(true));
+document.addEventListener('visibilitychange', () => {
+  poll(true);
+  if (!document.hidden && !dead && env?.installed?.includes('desktop')) {
+    api('xfce').then(state => showXfce(state)).catch(() => showXfce({ session: 'unknown' }));
+  }
+});
 </script>
 </body>
 </html>

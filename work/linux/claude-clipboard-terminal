@@ -1,0 +1,23 @@
+#!/bin/bash
+# A separate, single-client tmux socket gives file pastes a specific pane.
+# Non-interactive commands must keep their original argv, streams and status.
+set -eu
+id=$1
+shift
+if [[ ! -t 0 || ! -t 1 || -n "${TMUX:-}" || ! -x /usr/bin/tmux || "${CLAUDE_NO_FILE_PASTE:-}" == 1 ]]; then
+    exec "$@"
+fi
+for arg in "$@"; do
+    [[ "$arg" != *';'* ]] || exec "$@"
+done
+if [[ "$id" == auto ]]; then
+    id=$(tr -d - </proc/sys/kernel/random/uuid)
+fi
+[[ "$id" =~ ^[0-9a-f]{32}$ ]] || exit 2
+# "new-session" parses a single argument as a shell command. Always use argv.
+export TERM="${TERM:-xterm-256color}"
+[[ $TERM != dumb ]] || export TERM=xterm-256color
+exec /usr/bin/tmux -L "cw-$id" -f /dev/null new-session -s paste -- /usr/bin/env "$@" \; \
+    set-option -g status off \; set-option -g prefix None \; \
+    set-option -g exit-unattached on \; set-option -g set-clipboard off \; \
+    set-option -g set-titles-string "Claude-WSL [$id]" \; set-option -g set-titles on

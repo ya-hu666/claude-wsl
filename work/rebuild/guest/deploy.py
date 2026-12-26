@@ -27,6 +27,10 @@ COMPONENTS = HERE / "components.json"
 MARKER = Path("/var/lib/claude-workstation-rebuild/guest-mode")
 SELECTED = MARKER.with_name("components.json")  # Chosen components of this distribution.
 INSTALLED = MARKER.with_name("installed.json")  # Digests of the files last written here.
+ICONS_PENDING = MARKER.with_name("desktop-icons.pending")
+TRIAL_LAUNCHER = Path("/usr/local/bin/claude-trial-desktop")
+TRIAL_SHARE = Path("/usr/local/share/claude-trial")
+TRIAL_DIRS = (TRIAL_SHARE, TRIAL_SHARE / "applications", TRIAL_SHARE / "defaults")
 GUARD = Path("/usr/local/sbin/claude-egress-guard")
 WSLCONF = Path("/etc/wsl.conf")
 HOME = Path("/home/claude")
@@ -288,6 +292,18 @@ def read_installed():
     return json.loads(INSTALLED.read_text()) if INSTALLED.exists() else {}
 
 
+def prepare_desktop_icons(components, written):
+    # SELECTED is committed early. Record first-time setup before that write
+    # so an interrupted component addition can resume without reseeding upgrades.
+    if "desktop" not in components or ICONS_PENDING.exists():
+        return
+    if ("desktop" in installed_components() or TRIAL_LAUNCHER.exists() or str(TRIAL_LAUNCHER) in written
+            or any(str(HOME / "Desktop" / f"trial-{key}.desktop") in written
+                   for key in ("files", "terminal", "firefox", "claude"))):
+        return
+    write(ICONS_PENDING, b"initial\n", mode=0o600)
+
+
 def back_up(rows):
     """Keep the current version of everything that this installation is about to replace."""
     paths = [path for path, _, _ in rows if path.is_file()] + [p for p in (PIN, SELECTED, INSTALLED) if p.is_file()]
@@ -317,10 +333,11 @@ def install(rows, pin, args):
                 "This workstation was not installed by this tool. Use --adopt to back it up and take it over.")
         write(MARKER, (mode+"\n").encode(), mode=0o600)
     ensure_accounts()
+    written = read_installed()
+    prepare_desktop_icons(args.components, written)
     write(SELECTED, json.dumps(args.components).encode())
     # Public by nature: every site sees it, and the unprivileged probe must read it.
     write(PIN, (pin+"\n").encode())
-    written = read_installed()
     kept = []
     for path, row, data in rows:
         # Files in the home directory belong to the user after the first installation.
@@ -350,7 +367,15 @@ def install(rows, pin, args):
     if "ssh" in args.components:
         ssh_identity()
     if "desktop" in args.components:
+        # A restrictive installer umask must not hide the menu or templates.
+        for directory in TRIAL_DIRS:
+            require(not directory.is_symlink() and directory.is_dir() and directory.stat().st_uid == 0,
+                    f"Unexpected desktop directory: {directory}")
+            directory.chmod(0o755)
         rdp_identity()
+        if ICONS_PENDING.exists():
+            call("runuser", "-u", "claude", "--", "/usr/local/libexec/claude-restore-icons", "--initialize")
+            ICONS_PENDING.unlink()
     apply_site(blobs)
     if args.fresh_dev_data:
         initialize_dev_data()
@@ -369,6 +394,11 @@ def install(rows, pin, args):
 
 def verify(rows, pin, args):
     errors = []
+    if "desktop" in args.components:
+        for directory in TRIAL_DIRS:
+            if (directory.is_symlink() or not directory.is_dir() or directory.stat().st_uid != 0
+                    or stat.S_IMODE(directory.stat().st_mode) != 0o755):
+                errors.append(str(directory))
     mutable_differences = []
     edited = 0
     for path, row, data in rows:

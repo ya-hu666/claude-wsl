@@ -1,0 +1,216 @@
+#!/usr/bin/python3 -I
+"""X11 file selection for a single foreground paste, independent of the text bridge."""
+import ctypes as C
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+
+RUNTIME = Path('/run/claude-workspace/input-method')
+
+
+def configure(mode):
+    if mode in ('trial', 'remote'):
+        directory = RUNTIME / ('trial-desktop' if mode == 'trial' else 'local-desktop')
+        authority = directory / 'Xauthority'
+        result = subprocess.check_output(['/usr/bin/xauth', '-f', str(authority), 'list'],
+                                         timeout=2, stderr=subprocess.DEVNULL)
+        displays = [int(n) for n in re.findall(rb':(\d+)\s', result)]
+        # A previous start can leave a stale authority record. Only follow the
+        # running session's own xfdesktop in this namespace.
+        matches = set()
+        for proc in Path('/proc').glob('[0-9]*'):
+            try:
+                if (proc / 'comm').read_text().strip() != 'xfdesktop':
+                    continue
+                env = (proc / 'environ').read_bytes().split(b'\0')
+                if b'XDG_RUNTIME_DIR=' + bytes(directory) not in env:
+                    continue
+                for n in displays:
+                    if f'DISPLAY=:{n}'.encode() in env:
+                        matches.add(f':{n}')
+            except OSError:
+                continue
+        if len(matches) != 1:
+            raise ValueError('No unique desktop')
+        os.environ.update(DISPLAY=matches.pop(), XAUTHORITY=str(authority), XDG_RUNTIME_DIR=str(directory))
+    elif mode != 'gui' or os.environ.get('DISPLAY') != ':0':
+        raise ValueError('Unknown display')
+    os.environ.pop('WAYLAND_DISPLAY', None)
+    os.environ.update(GDK_BACKEND='x11', NO_AT_BRIDGE='1')
+
+
+class Display:
+    def __init__(self):
+        self.x = x = C.CDLL('libX11.so.6')
+        x.XOpenDisplay.restype = C.c_void_p
+        self.d = C.c_void_p(x.XOpenDisplay(None))
+        if not self.d:
+            raise ValueError('Display unavailable')
+        x.XInternAtom.restype = C.c_ulong
+        x.XDefaultRootWindow.restype = C.c_ulong
+        self.root = x.XDefaultRootWindow(self.d)
+
+    def prop(self, window, name):
+        atom = self.x.XInternAtom(self.d, name.encode(), 0)
+        kind, length, left = C.c_ulong(), C.c_ulong(), C.c_ulong()
+        width = C.c_int()
+        data = C.c_void_p()
+        ret = self.x.XGetWindowProperty(self.d, C.c_ulong(window), C.c_ulong(atom), 0, 2048, 0, 0,
+                                        C.byref(kind), C.byref(width), C.byref(length),
+                                        C.byref(left), C.byref(data))
+        try:
+            if ret == 0 and length.value and not left.value:
+                if width.value == 32:
+                    return C.cast(data, C.POINTER(C.c_ulong))[0]
+                if width.value == 8:
+                    return C.string_at(data, length.value).decode('utf-8', 'replace')
+        finally:
+            if data:
+                self.x.XFree(data)
+        return None
+
+    def focus(self):
+        window, revert = C.c_ulong(), C.c_int()
+        self.x.XGetInputFocus(self.d, C.byref(window), C.byref(revert))
+        if window.value in (1, self.root):
+            # X11 PointerRoot focus (common on the desktop without a WM).
+            root = C.c_ulong()
+            coords = [C.c_int() for _ in range(5)]
+            if not self.x.XQueryPointer(self.d, self.root, C.byref(root), C.byref(window),
+                                        *(C.byref(v) for v in coords)):
+                raise ValueError('Pointer on another display')
+        focused = window.value
+        for _ in range(12):
+            if window.value in (0, 1, self.root):
+                break
+            pid = self.prop(window.value, '_NET_WM_PID')
+            if pid:
+                proc = Path('/proc', str(pid))
+                if proc.stat().st_uid != os.getuid() or (proc/'ns/net').readlink() != Path('/proc/self/ns/net').readlink():
+                    break
+                name = (proc / 'comm').read_text().strip()
+                title = self.prop(window.value, '_NET_WM_NAME') or self.prop(window.value, 'WM_NAME') or ''
+                return focused, window.value, pid, name, title
+            root, parent, children, count = C.c_ulong(), C.c_ulong(), C.c_void_p(), C.c_uint()
+            if not self.x.XQueryTree(self.d, window, C.byref(root), C.byref(parent),
+                                     C.byref(children), C.byref(count)):
+                break
+            if children:
+                self.x.XFree(children)
+            window = parent
+        raise ValueError('No active workspace window')
+
+    def gesture(self, symbol, control=True):
+        # Only fixed gestures, never file names, arbitrary text or Return.
+        xt = C.CDLL('libXtst.so.6')
+        ctrl = self.x.XKeysymToKeycode(self.d, 0xffe3)
+        v = self.x.XKeysymToKeycode(self.d, symbol)
+        if not ctrl or not v:
+            raise ValueError('No paste key')
+        keys = [(v, 1), (v, 0)]
+        if control:
+            keys = [(ctrl, 1)] + keys + [(ctrl, 0)]
+        for key, down in keys:
+            xt.XTestFakeKeyEvent(self.d, key, down, 0)
+        self.x.XFlush(self.d)
+
+
+def manager_folder(display, current):
+    """Ask the active Thunar location entry, never infer a path from its title."""
+    import gi
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('Gdk', '3.0')
+    from gi.repository import Gtk, Gdk
+    primary = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
+    def stamp():
+        result = primary.wait_for_contents(Gdk.Atom.intern('TIMESTAMP', False))
+        return result.get_data() if result else None
+    previous = stamp()
+    if not current():
+        raise ValueError('Changed window')
+    display.gesture(ord('l'))
+    try:
+        for _ in range(25):
+            time.sleep(.02)
+            now = stamp()
+            if now and now != previous and current():
+                text = primary.wait_for_text() or ''
+                folder = Path(text)
+                if (text.endswith('/') and folder.is_absolute() and folder.is_relative_to(Path.home())
+                        and folder.resolve(strict=True) == folder and folder.is_dir()
+                        and stamp() == now and current()):
+                    return folder
+                break
+        raise ValueError('No local Thunar address')
+    finally:
+        if current():
+            display.gesture(0xff1b, False)  # Escape leaves the location entry.
+            time.sleep(.05)
+
+
+def serve_files(display, current, paths):
+    import gi
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('Gdk', '3.0')
+    from gi.repository import Gdk, Gtk
+    owner = Gtk.Invisible()
+    owner.realize()
+    selection = Gdk.SELECTION_CLIPBOARD
+    uris = [p.as_uri() for p in paths]
+    formats = {'text/uri-list': '\r\n'.join(uris) + '\r\n'}
+    received = []
+    def offer(widget, data, info, stamp):
+        atom = data.get_target()
+        if current() and atom.name() in formats:
+            data.set(atom, 8, formats[atom.name()].encode())
+            received.append(time.monotonic())
+    owner.connect('selection-get', offer)
+    for i, name in enumerate(formats):
+        Gtk.selection_add_target(owner, selection, Gdk.Atom.intern(name, False), i)
+    if not current() or not Gtk.selection_owner_set(owner, selection, Gdk.CURRENT_TIME):
+        raise ValueError('Cannot offer files')
+    Gdk.Display.get_default().sync()
+    if not current():
+        raise ValueError('Focus changed')
+    display.gesture(ord('v'))
+    end = time.monotonic() + 4
+    while time.monotonic() < end:
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        if received and time.monotonic() - received[-1] > .45:
+            return
+        time.sleep(.01)
+    raise ValueError('Application did not request files')
+
+
+class Target:
+    def __init__(self, mode):
+        configure(mode)
+        self.display = Display()
+        self.window = self.display.focus()
+        _, _, _, name, self.title = self.window
+        self.kind = 'attachment'
+        if name == 'xfdesktop' and mode != 'gui':
+            self.kind = 'desktop'
+        elif name.lower() == 'thunar':
+            self.kind = 'manager'
+            self.folder = manager_folder(self.display, self.current)
+        elif name.startswith('xfce4-terminal'):
+            match = re.search(r'Claude-WSL \[([0-9a-f]{32})\]', self.title)
+            if not match:
+                raise ValueError('Unregistered terminal')
+            self.kind = 'terminal'
+            self.token = match[1]
+        elif not self.title or name in ('xfce4-panel', 'xfwm4', 'Xephyr', 'xfdesktop'):
+            raise ValueError('Unrecognized paste destination')
+
+    def current(self):
+        return self.display.focus() == self.window
+
+    def current_folder(self):
+        return manager_folder(self.display, self.current)
+
+    def deliver(self, paths):
+        serve_files(self.display, self.current, paths)
