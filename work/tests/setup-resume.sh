@@ -67,6 +67,8 @@ killed)
     # Not the first dpkg process: apt also starts it to read settings.
     until guest bash -c 'dpkg --audit | grep -q .' >/dev/null 2>&1; do jobs -r | grep -q . || break; sleep 0.1; done 2>/dev/null
     wsl.exe --terminate Claude-WSL; wait
+    # The rarest moment: dpkg demands a reinstallation. Only a package without a newer version stays that way.
+    guest sed -i '/^Package: file$/,/^$/s/^Status: .*/Status: install reinstreq unpacked/' /var/lib/dpkg/status
     check 'packages are half installed' bash -c 'wsl.exe -d Claude-WSL -u root --exec dpkg --audit | grep -q .'
     setup 0 "${new[@]}"
     check 'continues after a stop inside dpkg' complete ;;
