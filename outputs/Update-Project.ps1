@@ -37,27 +37,54 @@ try {
     }
     if (!([IO.File]::ReadAllText((Join-Path $source 'version.txt'))).StartsWith($Sha)) { throw '下载的版本与预期不符，程序没有改动。' }
     # Check the archive itself, never leftover files in the destination.
-    $features = @{
-        'outputs/Clipboard-Bridge.cs' = 'CLAUDE_CLIPBOARD_MODE=attach-v1'
-        'outputs/Start-Trial-Desktop.ps1' = 'CLAUDE_TRIAL_SIZE'
-        'work/linux/claude-trial-desktop' = 'xfce-status'
-        'work/linux/claude-trial-session' = 'CLAUDE_XFCE_TRIAL'
-        'work/linux/claude-clipboard-bridge' = '--attach'
-        'work/rebuild/guest/deploy.py' = 'prepare_desktop_icons'
-        'work/linux/claude-browser' = 'CLAUDE_XFCE_TRIAL'
-        'work/linux/claude-open-file' = 'CLAUDE_XFCE_TRIAL'
-        'work/linux/claude-desktop-isolated' = 'CLAUDE_XFCE_TRIAL'
-        'work/linux/claude-files' = 'CLAUDE_XFCE_TRIAL'
-    }
-    foreach ($name in $features.Keys) {
-        $file = Join-Path $source $name
-        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or ![IO.File]::ReadAllText($file).Contains($features[$name])) {
-            throw '此版本缺少 Xfce 会话保护或图标管理。更新已取消，现有版本保持不变。'
+    $features = [ordered]@{
+        '剪贴板会话复用' = [ordered]@{
+            'outputs/Clipboard-Bridge.cs' = 'CLAUDE_CLIPBOARD_MODE=attach-v1'
+            'work/linux/claude-clipboard-bridge' = '--attach'
+        }
+        '窗口尺寸调整' = @{'outputs/Start-Trial-Desktop.ps1' = 'CLAUDE_TRIAL_SIZE'}
+        '桌面图标管理' = @{'work/rebuild/guest/deploy.py' = 'prepare_desktop_icons'}
+        'Xfce 会话保护' = [ordered]@{
+            'work/linux/claude-trial-desktop' = 'xfce-status'
+            'work/linux/claude-trial-session' = 'CLAUDE_XFCE_TRIAL'
+            'work/linux/claude-browser' = 'CLAUDE_XFCE_TRIAL'
+            'work/linux/claude-open-file' = 'CLAUDE_XFCE_TRIAL'
+            'work/linux/claude-desktop-isolated' = 'CLAUDE_XFCE_TRIAL'
+            'work/linux/claude-files' = 'CLAUDE_XFCE_TRIAL'
+        }
+        '文件粘贴' = [ordered]@{
+            'outputs/Start-Claude-WSL.ps1' = 'Clipboard-Files.ps1'
+            'outputs/Clipboard-Files.ps1' = 'Clipboard-Files.cs'
+            'outputs/Clipboard-Files.cs' = 'claude-clipboard-files'
         }
     }
-    $manifest = [IO.File]::ReadAllText((Join-Path $source 'work/rebuild/guest/files.json')) | ConvertFrom-Json
+    $issues = @()
+    foreach ($feature in $features.Keys) {
+        foreach ($name in $features[$feature].Keys) {
+            $file = Join-Path $source $name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+                $issues += "$feature 缺少文件 $name"
+            } elseif (![IO.File]::ReadAllText($file).Contains($features[$feature][$name])) {
+                $issues += "$feature 不兼容（$name）"
+            }
+        }
+    }
+    foreach ($name in 'work/rebuild/guest/files.json','outputs/program-files.list') {
+        if (!(Test-Path -LiteralPath (Join-Path $source $name) -PathType Leaf)) {
+            $issues += "缺少安装清单 $name"
+        }
+    }
+    $cancel = "已取消更新至 $($Sha.Substring(0,7))，现有版本保持不变。"
+    if ($issues.Count) { throw "$cancel$($issues -join '；')。请等待兼容版本。" }
+    try {
+        $manifest = [IO.File]::ReadAllText((Join-Path $source 'work/rebuild/guest/files.json')) | ConvertFrom-Json
+    } catch { throw "${cancel}无法解析安装清单 work/rebuild/guest/files.json。" }
     $program = [IO.File]::ReadAllLines((Join-Path $source 'outputs/program-files.list'))
-    foreach ($name in 'claude-trial-desktop','claude-trial-session','claude-clipboard-bridge','claude_trial_launch.py',
+    foreach ($name in 'outputs/Clipboard-Files.cs','outputs/Clipboard-Files.ps1') {
+        if ($name -cnotin $program) { $issues += "程序清单缺少 $name" }
+    }
+    foreach ($name in 'claude-clipboard-files','claude-clipboard-target','claude-clipboard-terminal',
+            'claude-trial-desktop','claude-trial-session','claude-clipboard-bridge','claude_trial_launch.py',
             'claude-trial-app','claude-browser','claude-desktop-isolated','claude-open-file','claude-files',
             'claude-restore-icons','claude-restore-icons.desktop','icon-trial-terminal.desktop','icon-trial-files.desktop',
             'icon-trial-claude.desktop','icon-trial-firefox.desktop') {
@@ -65,9 +92,10 @@ try {
         if ($rows.Count -ne 1 -or "work/linux/$name" -cnotin $program -or
             !(Test-Path -LiteralPath (Join-Path $source "work/linux/$name") -PathType Leaf) -or
             ($name.StartsWith('icon-trial-') -and !$rows[0].path.StartsWith('/usr/local/share/claude-trial/defaults/'))) {
-            throw "新版 Xfce 安装清单不完整，已取消更新。缺失或不匹配的文件为 $name"
+            $issues += "安装清单或文件不匹配（work/linux/$name）"
         }
     }
+    if ($issues.Count) { throw "$cancel$($issues -join '；')。请等待兼容版本。" }
     # The version comes last, so an interrupted update is offered again.
     $files = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force | Sort-Object { $_.Name -eq 'version.txt' })
     foreach ($file in $files) {
