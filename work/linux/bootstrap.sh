@@ -56,6 +56,16 @@ package_list=$(python3 "$deploy" packages ${components:+--with "$components"})
 mapfile -t packages <<<"$package_list"
 states=$(dpkg-query -W -f '${db:Status-Abbrev}\n' "${packages[@]}" 2>/dev/null) && ! grep -qv '^ii' <<<"$states" || {
     run_apt update
+    # A stop while dpkg replaced a package can leave it marked "reinstallation required", which apt cannot repair.
+    mapfile -t damaged < <(dpkg-query -W -f '${db:Status-Abbrev} ${binary:Package}\n' | sed -n 's/^..R //p')
+    if ((${#damaged[@]})); then
+        archives=$(mktemp -d)
+        cd -- "$archives"
+        run_apt download "${damaged[@]}"
+        dpkg --unpack ./*.deb
+        cd /
+        rm -rf -- "$archives"
+    fi
     run_apt install -y --no-install-recommends --fix-broken
     run_apt install -y --no-install-recommends "${packages[@]}"
 }
