@@ -26,10 +26,22 @@ with tempfile.TemporaryDirectory() as folder:
     for name, command in {
         'xauth': 'pass',
         'legacy-bridge': 'import json; print(json.dumps(dict(kind="ready")), flush=True); raise SystemExit(1)',
-        'Xephyr': """import socket, sys, time
+        'Xephyr': """import os, pathlib, socket, sys, time
+mode = os.getenv('TEST_EXIT')
+if mode == 'early':
+    sys.exit(17)
 sock = socket.socket(socket.AF_UNIX)
 sock.bind('\\0' + __file__.rsplit('/', 1)[0] + '/.X11-unix/X' + sys.argv[1][1:])
 sock.listen()
+if mode:
+    ready = pathlib.Path(__file__).parent / 'input-method/trial-desktop/ready'
+    deadline = time.monotonic() + 3
+    while not ready.exists():
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+    if mode == 'signal':
+        os.kill(os.getpid(), 15)
+    sys.exit(int(mode))
 time.sleep(20)""",
         'dbus-run-session': 'import os,time,pathlib; assert os.environ["CLAUDE_XFCE_TRIAL"] == "1"; time.sleep(.45); pathlib.Path(os.environ["XDG_RUNTIME_DIR"], "mapped").touch(); time.sleep(20)',
     }.items():
@@ -132,6 +144,24 @@ time.sleep(20)""",
         finally:
             if child.poll() is None:
                 child.terminate()
+    script.write_text(source)
+    log = runtime / 'desktop.log'
+    for mode, expected, detail in [
+        ('early', 1, 'before ready: exit code 17'),
+        ('73', 74, 'after ready: exit code 73'),
+        ('signal', 74, 'after ready: signal 15 (SIGTERM)'),
+        ('0', 0, None),
+    ]:
+        offset = log.stat().st_size
+        result = subprocess.run(args, env=dict(env, TEST_EXIT=mode), capture_output=True, text=True, timeout=6)
+        assert result.returncode == expected, result
+        assert not ready.exists()
+        for output in (result.stderr, log.read_bytes()[offset:].decode()):
+            if detail:
+                assert 'Xephyr exited unexpectedly ' + detail in output, output
+            else:
+                assert 'unexpectedly' not in output, output
+
     script.write_text(source)
     (root / 'dbus-run-session').write_text('#!/usr/bin/python3\nraise SystemExit(1)\n')
     assert 'Xfce session exited unexpectedly' in attempt().stderr

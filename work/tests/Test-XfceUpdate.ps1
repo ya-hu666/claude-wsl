@@ -55,7 +55,7 @@ try {
     Write-Output 'Xfce window checks, two package updates and downgrade protection passed.'
 } finally {
     Remove-Item Env:XFCE_UPDATE_FIXTURE -ErrorAction SilentlyContinue
-    if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($work)) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
+    if ((Test-Path -LiteralPath $work) -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($work)) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
         [IO.Path]::GetFileName($work) -match '^xfce-update-[0-9a-f]{32}$') {
         Remove-Item -LiteralPath $work -Recurse -Force
     }

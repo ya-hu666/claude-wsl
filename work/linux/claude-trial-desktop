@@ -189,6 +189,24 @@ def drain_legacy_pipe():
         pass
 
 
+def desktop_failure(component, code, was_ready):
+    if code < 0:
+        number = -code
+        try:
+            name = signal.Signals(number).name
+        except ValueError:
+            name = 'unknown'
+        reason = f'signal {number} ({name})'
+    else:
+        reason = f'exit code {code}'
+    phase = 'after ready' if was_ready else 'before ready'
+    message = f'{component} exited unexpectedly {phase}: {reason}'
+    print(message, file=log, flush=True)
+    print(message, file=sys.stderr, flush=True)
+    # The Windows launcher reserves 73 for an existing session and 74 for interruption.
+    raise SystemExit(74 if was_ready else 1)
+
+
 def stop_group(process):
     if process is not None and process.poll() is None:
         try:
@@ -211,7 +229,7 @@ try:
     server = subprocess.Popen(['Xephyr', display, '-screen', size, '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         if server.poll() is not None:
-            raise RuntimeError('Desktop display failed; see ' + str(runtime / 'desktop.log'))
+            desktop_failure('Xephyr', server.returncode, False)
         # WSLg owns the filesystem socket directory. Xephyr can still use
         # Linux abstract Unix sockets within the existing private netns.
         with socket.socket(socket.AF_UNIX) as probe:
@@ -255,7 +273,7 @@ try:
                 server.wait(timeout=1)
                 break
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"Xfce session exited unexpectedly; see {runtime / 'desktop.log'}") from None
+                desktop_failure('Xfce session', session.returncode, started is None)
         if bridge and bridge.poll() is not None:
             # An older launcher owns the session pipe. Drain it until close
             # so a subsequent large copy cannot block that launcher.
@@ -301,7 +319,7 @@ try:
                     pass
         time.sleep(0.2)
     if server.poll() not in (None, 0):
-        raise RuntimeError('Xephyr exited unexpectedly; see ' + str(runtime / 'desktop.log'))
+        desktop_failure('Xephyr', server.returncode, started is None)
 finally:
     if listener:
         try:

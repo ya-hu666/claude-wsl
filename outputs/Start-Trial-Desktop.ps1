@@ -28,6 +28,11 @@ public static class TrialWindow {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool FlashWindow(IntPtr w, bool invert);
+    public static bool MatchesTitle(string title) {
+        const string warning = "[WARN:COPY MODE] ";
+        if (title.StartsWith(warning, StringComparison.Ordinal)) title = title.Substring(warning.Length);
+        return title.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal);
+    }
     static Rectangle WorkArea() {
         var point = (Environment.GetEnvironmentVariable("CLAUDE_TRIAL_POINT") ?? "").Split(',');
         int x, y;
@@ -44,7 +49,7 @@ public static class TrialWindow {
     }
     public static bool Matches(string host, string title) {
         return (host == "msrdc" || host == "mstsc" || host == "wslg") &&
-            title.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal);
+            MatchesTitle(title);
     }
     public static bool Reachable(Rectangle box, Rectangle area) {
         var part = Rectangle.Intersect(box, area);
@@ -67,7 +72,7 @@ public static class TrialWindow {
             var title = new StringBuilder(512);
             GetWindowText(w, title, title.Capacity);
             string name = title.ToString();
-            if (!name.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal) || IsHungAppWindow(w)) return true;
+            if (!MatchesTitle(name) || IsHungAppWindow(w)) return true;
             int pid;
             if (GetWindowThreadProcessId(w, out pid) == 0) return true;
             try {
@@ -141,6 +146,7 @@ function Enter-TrialMutex([int]$Timeout) {
     try { return $desktopMutex.WaitOne($Timeout) }
     catch [Threading.AbandonedMutexException] { return $true }
 }
+$failureTitle = '桌面启动失败'
 $desktopMutex = [Threading.Mutex]::new($false, 'Local\ClaudeWSL-TrialDesktop-Launcher')
 $desktopMutexOwned = $false
 $env:WSL_UTF8 = '1'
@@ -233,7 +239,8 @@ try {
     }
     if($stageExit -ne 0){
         $details=(Get-Content -LiteralPath $launchLog -Tail 12 -ErrorAction SilentlyContinue)-join [Environment]::NewLine
-        throw ('Desktop startup failed. Log: '+$launchLog+[Environment]::NewLine+$details)
+        if ($stageExit -eq 74) { $failureTitle = 'Xfce 桌面运行中意外退出' }
+        throw ($failureTitle+'。日志：'+$launchLog+[Environment]::NewLine+$details)
     }
 } catch {
     $failureMessage=$_.Exception.Message
@@ -242,8 +249,8 @@ try {
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
-            "桌面启动失败。详细错误已保存到：`n$launchLog`n`n$failureMessage",
-            'Claude-WSL 桌面启动失败',
+            "$failureTitle。详细错误已保存到：`n$launchLog`n`n$failureMessage",
+            "Claude-WSL $failureTitle",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     } catch {
