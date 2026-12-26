@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=恢复默认桌面图标
+Comment=勾选需要找回的桌面快捷方式
+Icon=edit-undo
+Exec=/usr/local/libexec/claude-restore-icons
+OnlyShowIn=XFCE;
+Categories=Settings;DesktopSettings;
+Terminal=false

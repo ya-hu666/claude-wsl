@@ -193,9 +193,28 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     try { if (folders.length) fs.writeFileSync(file, JSON.stringify(folders)); else fs.rmSync(file, { force: true }); } catch {}
     return folders;
   }
+  async function xfceStatus(distro) {
+    try {
+      const windows = fs.readFileSync(path.join(root, 'outputs/Clipboard-Bridge.cs'), 'utf8').includes('CLAUDE_CLIPBOARD_MODE=attach-v1');
+      if (distro !== 'running') return { windows, session: 'stopped' };
+      const rows = JSON.parse(fs.readFileSync(path.join(root, 'work/rebuild/guest/files.json'), 'utf8'))
+        .filter(r => r.path.startsWith('/usr/local/share/claude-trial/') ||
+          /^(claude-trial-(desktop|session|app)|claude_trial_launch\.py|claude-restore-icons|claude-clipboard-bridge|claude-browser|claude-files|claude-desktop-isolated|claude-open-file)$/.test(r.source));
+      if (!rows.length) return { windows, session: 'unknown' };
+      const report = await system.xfce(rows.map(r => r.path));
+      const [state, ...hashes] = report.out.split(/\r?\n/);
+      if (report.code || hashes.length !== rows.length ||
+          !/^(closed|legacy|starting|(?:starting|ready|degraded) (?:waiting|connected|offline|legacy))$/.test(state))
+        return { windows, session: 'unknown' };
+      const matches = rows.every((r, i) => hashes[i] === createHash('sha256').update(fs.readFileSync(path.join(root, 'work/linux', r.source))).digest('hex'));
+      const [session, clipboard] = state.split(' ');
+      return { windows, matches, session, clipboard };
+    } catch { return { session: 'unknown' }; }
+  }
   async function environment() {
     const [checks, distro] = await Promise.all([system.checks(root), system.distro()]);
     const { installed, unfinished, old = false } = await installation(distro);
+    const xfce = installed?.includes('desktop') ? await xfceStatus(distro) : null;
     let list = [], read = true;
     try { list = JSON.parse(checks.out.slice(checks.out.indexOf('['))); } catch { read = false; list = [{ Name: '环境检查', Ok: false, Later: false, Detail: tail(checks) }]; }
     return {
@@ -205,7 +224,8 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       checks: list.map(c => ({ name: c.Name, ok: c.Ok, later: c.Later, detail: c.Detail })),
       components: Object.entries(manifest()).map(([name, c]) => ({ name, label: c.label, about: c.about, requires: c.requires, offline: Boolean(c.offline) })),
       distro, installed, unfinished, old,
-      guestOutdated: !['missing', 'unknown'].includes(distro) && !unfinished && !(fs.existsSync(guestFile) && fs.readFileSync(guestFile, 'utf8') === guestDigest(root)),
+      xfce,
+      guestOutdated: !['missing', 'unknown'].includes(distro) && !unfinished && (xfce?.matches === false || !(fs.existsSync(guestFile) && fs.readFileSync(guestFile, 'utf8') === guestDigest(root))),
     };
   }
   async function saveProxy(input) {
@@ -380,10 +400,12 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       });
       return { ...result, ...found };
     },
-    open: async ({ name }) => {
+    open: async ({ name, center }) => {
       if (!['code', 'desktop', 'browser', 'files', 'trial', 'import-files', 'import-folder', 'import-project', 'paste', 'export', 'diagnose'].includes(name)) throw new config.InputError('请求格式不正确。');
       // The result of these is only shown in their window.
-      system.open(root, name, name.startsWith('import-') || ['paste', 'export', 'diagnose'].includes(name));
+      const point = name === 'trial' && Array.isArray(center) && center.length === 2 &&
+        center.every(n => Number.isInteger(n) && Math.abs(n) < 100000) ? center.join(',') : null;
+      system.open(root, name, name.startsWith('import-') || ['paste', 'export', 'diagnose'].includes(name), point);
       return { ok: true };
     },
     'update-check': () => checkUpdate(true),
@@ -467,6 +489,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       const name = req.url.slice(5);
       if (req.method === 'GET' && (name === 'status' || name === 'status?fresh')) return send(200, await status(name !== 'status'));
       if (req.method === 'GET' && name === 'environment') return send(200, await environment());
+      if (req.method === 'GET' && name === 'xfce') return send(200, await xfceStatus(await system.distro()));
       if (req.method === 'GET' && name === 'update') return send(200, await checkUpdate(false));
       if (req.method === 'GET' && name === 'config') return send(200, config.publicView(config.paths(root).dir));
       if (req.method === 'POST' && Object.hasOwn(actions, name)) return send(200, await actions[name](await body(req, name === 'subscription' ? 24 * 1024 * 1024 : 262144)));

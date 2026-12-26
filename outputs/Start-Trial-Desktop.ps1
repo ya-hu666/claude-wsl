@@ -3,11 +3,15 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
     $native = Join-Path $PSHOME 'Modules'
     $env:PSModulePath = (@($native) + @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ne $native })) -join ';'
 }
-function Show-TrialWindow {
+function Initialize-TrialWindow {
     if (-not ('TrialWindow' -as [type])) {
-        Add-Type -TypeDefinition @"
+        Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @"
 using System;
+using System.Diagnostics;
+using System.Drawing;
 using System.Text;
+using System.Threading;
+using System.Windows.Forms;
 using System.Runtime.InteropServices;
 public static class TrialWindow {
     delegate bool Callback(IntPtr hwnd, IntPtr arg);
@@ -16,20 +20,75 @@ public static class TrialWindow {
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr w, int command);
-    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr w, uint flags);
+    [StructLayout(LayoutKind.Sequential)] struct Bounds { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Bounds rect);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool FlashWindow(IntPtr w, bool invert);
-    public static bool Restore() {
+    static Rectangle WorkArea() {
+        var point = (Environment.GetEnvironmentVariable("CLAUDE_TRIAL_POINT") ?? "").Split(',');
+        int x, y;
+        if (point.Length == 2 && Int32.TryParse(point[0], out x) && Int32.TryParse(point[1], out y))
+            return Screen.FromPoint(new Point(x, y)).WorkingArea;
+        return Screen.PrimaryScreen.WorkingArea;
+    }
+    public static string SizeFor(int width, int height) {
+        return Math.Max(480, Math.Min(1440, width - 40)) + "x" + Math.Max(320, Math.Min(900, height - 88));
+    }
+    public static string InitialSize() {
+        var area = WorkArea();
+        return SizeFor(area.Width, area.Height);
+    }
+    public static bool Matches(string host, string title) {
+        return (host == "msrdc" || host == "mstsc" || host == "wslg") &&
+            title.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal);
+    }
+    public static bool Reachable(Rectangle box, Rectangle area) {
+        var part = Rectangle.Intersect(box, area);
+        return part.Width >= Math.Min(240, box.Width) && part.Height >= Math.Min(120, box.Height)
+            && box.Top >= area.Top - 10 && box.Top < area.Bottom - 32;
+    }
+    static bool Visible(Rectangle box) {
+        if (box.Width <= 0 || box.Height <= 0) return false;
+        foreach (var display in Screen.AllScreens)
+            if (Reachable(box, display.WorkingArea)) return true;
+        return false;
+    }
+    static Rectangle ReadBox(IntPtr w) {
+        Bounds r;
+        return GetWindowRect(w, out r) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : Rectangle.Empty;
+    }
+    public static bool Restore(bool initial) {
         bool found = false;
         EnumWindows(delegate(IntPtr w, IntPtr unused) {
             var title = new StringBuilder(512);
             GetWindowText(w, title, title.Capacity);
             string name = title.ToString();
             if (!name.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal) || IsHungAppWindow(w)) return true;
-            ShowWindowAsync(w, IsIconic(w) ? 9 : 5);
-            // Move only windows that are completely off all current monitors.
-            if (MonitorFromWindow(w, 0) == IntPtr.Zero) SetWindowPos(w, IntPtr.Zero, 32, 32, 0, 0, 0x4001);
+            int pid;
+            if (GetWindowThreadProcessId(w, out pid) == 0) return true;
+            try {
+                using (var process = Process.GetProcessById(pid))
+                    if (!Matches(process.ProcessName.ToLowerInvariant(), name)) return true;
+            } catch (ArgumentException) { return true; }
+              catch (InvalidOperationException) { return true; }
+              catch (System.ComponentModel.Win32Exception) { return true; }
+            if (IsIconic(w) || !IsWindowVisible(w)) ShowWindowAsync(w, IsIconic(w) ? 9 : 5);
+            for (int i = 0; i < 10 && (IsIconic(w) || !IsWindowVisible(w)); i++) Thread.Sleep(25);
+            if (IsIconic(w) || !IsWindowVisible(w)) return true;
+            var box = ReadBox(w);
+            if (box.IsEmpty) return true;
+            if (!IsZoomed(w) && (initial || !Visible(box))) {
+                var area = WorkArea();
+                int width = Math.Min(area.Width, box.Width), height = Math.Min(area.Height, box.Height);
+                if (!SetWindowPos(w, IntPtr.Zero, area.Left + (area.Width - width) / 2,
+                    area.Top + (area.Height - height) / 2, width, height, 0x4014)) return true;
+                for (int i = 0; i < 10 && !Visible(ReadBox(w)); i++) Thread.Sleep(25);
+                if (!Visible(ReadBox(w))) return true;
+            }
             if (!SetForegroundWindow(w)) FlashWindow(w, true);
             found = true;
             return false;
@@ -39,7 +98,11 @@ public static class TrialWindow {
 }
 "@
     }
-    return [TrialWindow]::Restore()
+}
+
+function Show-TrialWindow([switch]$Initial) {
+    Initialize-TrialWindow
+    return [TrialWindow]::Restore($Initial.IsPresent)
 }
 
 function Get-TrialToken {
@@ -99,6 +162,10 @@ try {
     # Only the launcher that owns the session should replace the log pointer.
     $launchLog|Set-Content -LiteralPath (Join-Path $PSScriptRoot 'trial-desktop-last-log.txt') -Encoding utf8
     $launcher=Join-Path $PSScriptRoot 'Start-Claude-WSL.ps1'
+    try {
+        Initialize-TrialWindow
+        $env:CLAUDE_TRIAL_SIZE = [TrialWindow]::InitialSize()
+    } catch { 'Working area unavailable, using default size.' | Add-Content -LiteralPath $launchLog -Encoding utf8 }
     # Windows PowerShell 5.1 can turn native stderr into a terminating
     # error under *>> and Stop. Keep both pipes outside its error stream.
     function Invoke-DesktopStage([string]$Stage) {
@@ -113,6 +180,7 @@ try {
         $info.StandardOutputEncoding = [Text.Encoding]::UTF8
         $info.StandardErrorEncoding = [Text.Encoding]::UTF8
         "Starting $Stage" | Add-Content -LiteralPath $launchLog -Encoding utf8
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         $child = [Diagnostics.Process]::Start($info)
         try {
             $stdout = $child.StandardOutput.ReadToEndAsync()
@@ -121,11 +189,15 @@ try {
                 # WSLg may map the first window behind the panel or off-screen.
                 try {
                     for ($i=0; $i -lt 30 -and !$child.WaitForExit(500); $i++) {
-                        if (Show-TrialWindow) { break }
+                        if (Show-TrialWindow -Initial) {
+                            "Window visible in $($clock.ElapsedMilliseconds) ms" | Add-Content -LiteralPath $launchLog -Encoding utf8
+                            break
+                        }
                     }
                 } catch { 'Window activation unavailable.' | Add-Content -LiteralPath $launchLog -Encoding utf8 }
             }
             $child.WaitForExit()
+            if ($Stage -eq 'Init') { "Network check in $($clock.ElapsedMilliseconds) ms" | Add-Content -LiteralPath $launchLog -Encoding utf8 }
             # A background proxy can retain inherited pipe handles after Init exits.
             foreach ($stream in @($stderr, $stdout)) {
                 if ($stream.Wait(1000)) {

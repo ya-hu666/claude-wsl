@@ -1,13 +1,18 @@
 #!/usr/bin/python3
 import fcntl
+import json
 import os
+import re
 from pathlib import Path
 import secrets
+import select
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 os.umask(0o077)
@@ -30,6 +35,11 @@ except BlockingIOError:
     raise SystemExit('Another desktop mode is active. Save and close it before opening Xfce.')
 ready = runtime / 'ready'
 ready.unlink(missing_ok=True)
+mapped = runtime / 'mapped'
+mapped.unlink(missing_ok=True)
+status = runtime / 'xfce-status'
+status.unlink(missing_ok=True)
+last_status = None
 # A delayed Windows confirmation must never close a replacement session.
 token = secrets.token_hex(16)
 close_request = runtime / ('close-' + token)
@@ -66,19 +76,19 @@ defaults = {
 for path, content in defaults.items():
     if not path.exists():
         path.write_text(content)
-for key, name, icon, action in (
-    ('files', '文件与下载', '/usr/share/icons/Humanity/apps/48/system-file-manager.svg', 'files'),
-    ('terminal', '终端与 Code', '/usr/share/icons/Humanity/apps/48/utilities-terminal.svg', 'terminal'),
-    ('firefox', 'Firefox', '/opt/firefox/browser/chrome/icons/default/default64.png', 'browser'),
-    ('claude', 'Claude', '/usr/lib/claude-desktop/resources/icon.png', 'claude'),
-):
-    path = desktop / ('trial-' + key + '.desktop')
-    if not path.exists():
-        path.write_text('[Desktop Entry]\nType=Application\nName=' + name + '\nIcon=' + icon + '\nExec=/usr/local/bin/claude-trial-app ' + action + '\nTerminal=false\n')
-        path.chmod(0o700)
 helpfile = desktop / '桌面使用说明.txt'
-if not helpfile.exists():
-    helpfile.write_text('这是 Claude-WSL 的试用桌面。关闭整个桌面窗口即可退出。\n文件位于 /home/claude/Downloads；导入的文件在 Imports 内。\n原有启动器也能继续使用。Firefox 和 Claude 若已在外部窗口运行，快捷方式可能复用原窗口。\n终端里输入 claude 可使用 Claude Code。网络与磁盘隔离沿用现有工作空间。\n')
+old_help = '这是 Claude-WSL 的试用桌面。关闭整个桌面窗口即可退出。\n文件位于 /home/claude/Downloads；导入的文件在 Imports 内。\n原有启动器也能继续使用。Firefox 和 Claude 若已在外部窗口运行，快捷方式可能复用原窗口。\n终端里输入 claude 可使用 Claude Code。网络与磁盘隔离沿用现有工作空间。\n'
+try:
+    if not os.path.lexists(helpfile) or (not helpfile.is_symlink() and helpfile.is_file()
+            and helpfile.stat().st_size == len(old_help.encode()) and helpfile.read_bytes() == old_help.encode()):
+        helpfile.write_text('关闭整个桌面窗口即可退出。请先保存工作。\n'
+                            '点击“文件与下载”打开下载目录，导入的文件在 Imports 内。\n'
+                            '已删除的基础图标不会自动补回。在应用菜单中选择“恢复默认桌面图标”可勾选恢复。\n'
+                            '若提示应用冲突，请保存工作并完全退出桌面外的 Linux 版 Firefox 或 Claude，再重试。\n'
+                            '按 Ctrl + 空格切换中英文，也可用 Ctrl + Shift + 空格。终端中输入 claude 可使用 Claude Code。\n'
+                            '剪贴板重连后请重新复制。网络与磁盘隔离沿用现有工作空间。\n')
+except OSError:
+    pass  # An inaccessible personal document must not prevent login.
 def available(n):
     # Trial launches hold desktop-mode.lock. Never reclaim a socket or live PID.
     socket_path = Path('/tmp/.X11-unix/X' + str(n))
@@ -123,6 +133,62 @@ subprocess.run(['xauth', '-f', str(authority), 'add', display, '.', secrets.toke
 server = None
 session = None
 bridge = None
+listener = None
+connection = None
+connected = False
+
+
+def open_listener():
+    for delay in (0, 0.25, 0.75, 1.5):
+        time.sleep(delay)
+        candidate = None
+        try:
+            attachment = secrets.token_hex(16)
+            candidate = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            candidate.bind('\0claude-trial-' + attachment)
+            candidate.listen(1)
+            candidate.setblocking(False)
+            return candidate, attachment
+        except OSError as error:
+            if candidate:
+                candidate.close()
+            print('Clipboard listener: ' + type(error).__name__, file=log, flush=True)
+    return None, None
+
+
+def clipboard_connection(listener, current):
+    global connected
+    # Only display, readiness and session lifetime go over this socket.
+    # Clipboard data stays on the bridge's dedicated stdio pipes.
+    readable = select.select([listener, current] if current else [listener], [], [], 0)[0]
+    if current in readable:
+        if current.recv(16) == b'ready':
+            connected = True
+        else:
+            current.close()
+            current = None
+            connected = False
+    if listener in readable:
+        client, _ = listener.accept()
+        try:
+            _, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if current is None and uid == os.getuid():
+                client.sendall(display.encode('ascii'))
+                return client
+        except OSError:
+            pass
+        client.close()
+    return current
+
+
+def drain_legacy_pipe():
+    try:
+        while os.read(0, 65536):
+            pass
+    except OSError:
+        pass
+
+
 def stop_group(process):
     if process is not None and process.poll() is None:
         try:
@@ -137,7 +203,12 @@ def interrupted(signum, frame):
     raise KeyboardInterrupt
 signal.signal(signal.SIGTERM, interrupted)
 try:
-    server = subprocess.Popen(['Xephyr', display, '-screen', '1440x900', '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
+    size = os.environ.get('CLAUDE_TRIAL_SIZE', '')
+    if not re.fullmatch(r'[0-9]{3,4}x[0-9]{3,4}', size):
+        size = '1440x900'
+    width, height = map(int, size.split('x'))
+    size = f'{min(1440, max(480, width))}x{min(900, max(320, height))}'
+    server = subprocess.Popen(['Xephyr', display, '-screen', size, '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         if server.poll() is not None:
             raise RuntimeError('Desktop display failed; see ' + str(runtime / 'desktop.log'))
@@ -156,38 +227,96 @@ try:
     env.update(DISPLAY=display, XAUTHORITY=str(authority), XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(config), XDG_CURRENT_DESKTOP='XFCE', XDG_SESSION_TYPE='x11', GDK_BACKEND='x11', QT_QPA_PLATFORM='xcb', CLAUDE_TRIAL_DISPLAY=display, CLAUDE_TRIAL_RUNTIME=str(runtime))
     env.pop('WAYLAND_DISPLAY', None)
     env.pop('SESSION_MANAGER', None)
-    if os.environ.get('CLAUDE_CLIPBOARD_STDIO') == '1':
-        bridge = subprocess.Popen(['/usr/local/libexec/claude-clipboard-bridge'],
-                                  env=env, stdin=None, stdout=None, stderr=log,
-                                  start_new_session=True)
-    else:
-        print('Clipboard sharing requires the Windows trial-desktop launcher.', file=log, flush=True)
+    env['CLAUDE_XFCE_TRIAL'] = '1'
+    env['XDG_DATA_DIRS'] = '/usr/local/share/claude-trial:' + (env.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share')
     session = subprocess.Popen(['dbus-run-session', '--', '/usr/local/libexec/claude-trial-session'], env=env, stdout=log, stderr=log, start_new_session=True)
     started = time.monotonic()
+    last_connection = started
+    try:
+        if os.environ.get('CLAUDE_CLIPBOARD_MODE') == 'attach-v1':
+            # Only opt-in Windows launchers understand a session message.
+            listener, attachment = open_listener()
+            greeting = {'kind': 'session', 'id': attachment} if listener else {'kind': 'unavailable'}
+            print(json.dumps(greeting), flush=True)
+        elif os.environ.get('CLAUDE_CLIPBOARD_STDIO') == '1':
+            bridge = subprocess.Popen(['/usr/local/libexec/claude-clipboard-bridge'],
+                                      env=env, stderr=log, start_new_session=True)
+        else:
+            print('Clipboard sharing requires the Windows trial-desktop launcher.', file=log, flush=True)
+    except OSError as error:
+        if listener:
+            listener.close()
+            listener = None
+        print('Clipboard unavailable: ' + type(error).__name__, file=log, flush=True)
     while server.poll() is None:
-        if session.poll() is not None or (bridge and bridge.poll() is not None):
+        if session.poll() is not None:
             # Clients may see the X socket close just before Xephyr exits.
             try:
                 server.wait(timeout=1)
                 break
             except subprocess.TimeoutExpired:
-                failed = 'Xfce session' if session.poll() is not None else 'Clipboard bridge'
-                raise RuntimeError(f"{failed} exited unexpectedly; see {runtime / 'desktop.log'}") from None
-        if started is not None and time.monotonic() - started >= 8:
+                raise RuntimeError(f"Xfce session exited unexpectedly; see {runtime / 'desktop.log'}") from None
+        if bridge and bridge.poll() is not None:
+            # An older launcher owns the session pipe. Drain it until close
+            # so a subsequent large copy cannot block that launcher.
+            print('Legacy clipboard sharing stopped.', file=log, flush=True)
+            bridge = None
+            if sys.stdin:
+                threading.Thread(target=drain_legacy_pipe, daemon=True).start()
+        if started is not None and (mapped.exists() or time.monotonic() - started >= 20):
+            print('Desktop %s in %.2fs' % ('mapped' if mapped.exists() else 'probe timeout',
+                                          time.monotonic() - started), file=log, flush=True)
             with ready.open('x') as marker:
                 marker.write(token + '\n')
             started = None
         if close_request.is_dir():
             print('User requested Xfce restart.', file=log, flush=True)
             break
+        if listener:
+            try:
+                connection = clipboard_connection(listener, connection)
+            except OSError:
+                if connection:
+                    connection.close()
+                connection = None
+                connected = False
+        phase = 'starting' if started is not None else ('ready' if mapped.exists() else 'degraded')
+        if connected:
+            last_connection = time.monotonic()
+        if listener:
+            sharing = 'connected' if connected else ('waiting' if time.monotonic() - last_connection < 20 else 'offline')
+        else:
+            sharing = 'legacy' if bridge else 'offline'
+        value = phase + ' ' + sharing
+        if value != last_status:
+            try:
+                with (runtime / 'xfce-status.tmp').open('x') as pending:
+                    pending.write(value)
+                (runtime / 'xfce-status.tmp').replace(status)
+                last_status = value
+            except OSError:
+                try:
+                    (runtime / 'xfce-status.tmp').unlink(missing_ok=True)
+                except OSError:
+                    pass
         time.sleep(0.2)
     if server.poll() not in (None, 0):
         raise RuntimeError('Xephyr exited unexpectedly; see ' + str(runtime / 'desktop.log'))
 finally:
+    if listener:
+        try:
+            print(json.dumps({'kind': 'closing'}), flush=True)
+        except OSError:
+            pass
+        listener.close()
+    if connection:
+        connection.close()
     stop_group(bridge)
     stop_group(session)
     stop_group(server)
     ready.unlink(missing_ok=True)
+    mapped.unlink(missing_ok=True)
+    status.unlink(missing_ok=True)
     if close_request.is_dir():
         close_request.rmdir()
     log.close()
