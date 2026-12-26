@@ -317,6 +317,21 @@ test('Xfce checks live files even after a successful install and never starts a 
   assert.equal(probes, previous);
 });
 
+test('Xfce starts without a console while interactive commands keep theirs', () => {
+  const { open } = require('../../panel/system.cjs');
+  const root = path.resolve('desktop path & test');
+  const launch = (file, args, options) => ({ on: () => ({ file, args, options }) });
+  const desktop = open(root, 'trial', false, '2750,-50', launch);
+  assert.equal(path.basename(desktop.file), 'powershell.exe');
+  assert.deepEqual(desktop.args.slice(-3), ['-File', path.join(root, 'outputs', 'Start-Trial-Desktop.ps1'), '-Detach']);
+  assert.equal(desktop.options.windowsHide, true);
+  assert.equal(desktop.options.stdio, 'ignore');
+  assert.equal(desktop.options.env.CLAUDE_TRIAL_POINT, '2750,-50');
+  const terminal = open(root, 'diagnose', true, null, launch);
+  assert.equal(path.basename(terminal.file), 'cmd.exe');
+  assert.equal(terminal.options.env.CLAUDE_WSL_HOLD, '1');
+});
+
 test('only Xfce accepts a bounded numeric monitor hint', async t => {
   const points = [];
   const f = await fixture(t, { open: (_, name, hold, point) => points.push(point) });
