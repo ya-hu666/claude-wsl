@@ -8,6 +8,7 @@ if not defined command set "command=panel"
 
 if /I "%command%"=="help" goto help
 if /I "%command%"=="shell" goto shell
+if /I "%command%"=="offline" goto offline
 if /I "%command%"=="login" goto login
 if /I "%command%"=="browser" goto browser
 if /I "%command%"=="desktop" goto desktop
@@ -41,6 +42,11 @@ exit /b 2
 
 :shell
 call :launch_start Shell
+set "result=%errorlevel%"
+if not "%result%"=="0" echo To see or stop tasks that still run in tmux, without network: .\Claude-WSL offline
+goto finished
+:offline
+call :launch_start Offline
 goto finish
 :login
 call :launch_start Login
@@ -136,6 +142,7 @@ echo   install-apps    Install Claude Code and the selected applications
 echo.
 echo Use
 echo   shell           Open the isolated shell
+echo   offline         Open the shell without network, for tasks that still run in tmux
 echo   code [PROJECT]  Start Claude Code, for example: code my-app --continue
 echo   login           Sign in to Claude
 echo   desktop         Open Claude Desktop
@@ -160,6 +167,7 @@ echo   stop            Stop Claude-WSL and its proxy
 exit /b 0
 :finish
 set "result=%errorlevel%"
+:finished
 if not "%result%"=="0" pause & exit /b %result%
 rem Set by the panel for windows whose result has to be read.
 if defined CLAUDE_WSL_HOLD pause

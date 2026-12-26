@@ -1,16 +1,30 @@
 #!/usr/bin/python3 -I
 """Status line of Claude Code: tells a closed gate apart from a failing service."""
 import json
+from pathlib import Path
 import time
 
-REASONS = {'manual_close': '手动断网', 'exit_changed': '固定 IP 刚更换，等待核验',
-           'recovery_checks_pending': '检测已恢复，正在复核'}
+REASONS = {'manual_close': '手动断网', 'exit_changed': '固定 IP 刚更换，等待核验'}
+# The guard opens the gate again by itself.
+AUTOMATIC = {'recovery_checks_pending': '检测已恢复正常，正在复核', 'route_missing': 'WSL 暂时没有默认路由'}
+
+def monitor_alive():
+    try:
+        pid = int(Path('/run/claude-egress-guard/monitor.pid').read_text())
+        return b'claude-egress-guard\x00monitor' in Path(f'/proc/{pid}/cmdline').read_bytes()
+    except (OSError, ValueError):
+        return False
+
 try:
     with open('/run/claude-egress-guard/status.json', encoding='utf-8') as stream:
         status = json.load(stream)
     others = sorted({p['ip'] for p in status.get('probes', []) if p.get('ip') and p['ip'] != status.get('expected_ip')})
     if status.get('open') and 0 <= time.time() - status.get('checked_at', 0) < 20:
         text = '固定 IP 正常'
+    elif status.get('open') and monitor_alive():
+        text = '暂时断网：正在重新核验固定 IP，通过后会自动联网'
+    elif not status.get('open') and status.get('reason') in AUTOMATIC and monitor_alive():
+        text = f'暂时断网：{AUTOMATIC[status["reason"]]}，恢复后会自动联网'
     else:
         reason = REASONS.get(status.get('reason')) or ('出口 IP 不符' if others else '检测站点无响应')
         if status.get('open'):

@@ -8,6 +8,7 @@ if pgrep -x claude-desktop >/dev/null || pgrep -x ChatGPT >/dev/null; then
     exit 3
 fi
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+printf '== 下载并安装更新\n'  # The network was verified. The panel waits for this line.
 versions() {
     dpkg-query -W -f='${Package} ${Version}\n'
     if [[ -x /opt/node/bin/node ]]; then printf 'Node.js %s\n' "$(/opt/node/bin/node --version)"; fi

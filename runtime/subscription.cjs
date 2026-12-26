@@ -97,6 +97,8 @@ function readFile(file) {
 const label = info => (info.url ? new URL(info.url).hostname : info.path ? 'Clash Verge 当前配置' : info.name);
 
 const fileName = content => `subscription-${createHash('sha256').update(content).digest('hex').slice(0, 16)}.yaml`;
+// Tells two saved subscriptions apart. New nodes from the same source keep it, and it does not reveal the link.
+const sourceId = info => createHash('sha256').update(JSON.stringify(info.url ? ['url', info.url] : info.path ? ['path', info.path] : ['file', info.name, info.file])).digest('hex').slice(0, 16);
 function readInfo(dir) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, INFO), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error('subscription.json 无法读取。'); }
 }
@@ -122,10 +124,10 @@ async function refresh(dir, exe, fallback) {
   fs.writeFileSync(temp, JSON.stringify({ ...info, file, updatedAt: Date.now() }, null, 2), { mode: 0o600 });
   fs.renameSync(temp, path.join(dir, INFO));
   removeOldFiles(dir, file);
-  return found;
+  return { ...found, version: file };
 }
 
-module.exports = { INFO, parseLink, download, readFile, readContent, label, fileName, readInfo, refresh, removeOldFiles };
+module.exports = { INFO, parseLink, download, readFile, readContent, label, fileName, sourceId, readInfo, refresh, removeOldFiles };
 
 // The launcher calls this once a day. A failed update keeps the previous nodes.
 if (require.main === module) {

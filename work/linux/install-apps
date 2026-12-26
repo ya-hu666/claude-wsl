@@ -4,6 +4,7 @@
 set -uo pipefail
 [[ "$EUID" == 0 && "$(readlink /proc/self/ns/net)" == "$(cat /run/claude-workspace/netns-id)" ]] ||
     { printf 'Use .\\Claude-WSL install-apps.\n' >&2; exit 1; }
+printf '== 下载并安装应用\n'  # The network was verified. The panel waits for this line.
 done_list=() failed=()
 install_one() { # NAME COMMAND...
     printf '\n%s ...\n' "$1"

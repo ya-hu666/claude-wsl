@@ -7,22 +7,23 @@ const DISTRO = 'Claude-WSL';
 const GUARD = '/usr/local/sbin/claude-egress-guard';
 const system32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
 const WSL = path.join(system32, 'wsl.exe');
+const REG = path.join(system32, 'reg.exe');
 const POWERSHELL = path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 function run(file, args, { input = '', timeout = 15000, onText, limit = 200000 } = {}) {
   return new Promise(resolve => {
     const child = spawn(file, args, { windowsHide: true, env: { ...process.env, WSL_UTF8: '1' } });
     let out = '', err = '', settled = false;
-    const finish = (code, message) => {
+    const finish = (code, message, timedOut = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child.stdout.destroy();
       child.stderr.destroy();
       const clean = s => s.replace(/\0/g, '').trim();
-      resolve({ code, out: clean(out), err: clean(message || err) });
+      resolve({ code, out: clean(out), err: clean(message || err), timedOut });
     };
-    const timer = setTimeout(() => { child.kill(); finish(-1, '操作超时。'); }, timeout);
+    const timer = setTimeout(() => { child.kill(); finish(-1, '操作超时。', true); }, timeout);
     child.stdout.setEncoding('utf8').on('data', d => { onText?.(d); if (out.length < limit) out += d; });
     child.stderr.setEncoding('utf8').on('data', d => { onText?.(d); if (err.length < 200000) err += d; });
     child.on('error', e => finish(-1, e.message));
@@ -41,9 +42,18 @@ const launcher = (root, mode, timeout) => run(POWERSHELL, ['-NoProfile', '-Execu
 
 module.exports = {
   // Listing does not boot the distribution; a guard query would.
-  async distro() {
-    if (names(await run(WSL, ['--list', '--running', '--quiet'])).includes(DISTRO)) return 'running';
-    return names(await run(WSL, ['--list', '--quiet'])).includes(DISTRO) ? 'stopped' : 'missing';
+  // "unknown" when WSL does not answer, for example right after the computer wakes up.
+  async distro(ask = run) {
+    const running = await ask(WSL, ['--list', '--running', '--quiet']);
+    if (names(running).includes(DISTRO)) return 'running';
+    if (running.timedOut) return 'unknown';
+    const all = await ask(WSL, ['--list', '--quiet']);
+    if (names(all).includes(DISTRO)) return 'stopped';
+    if (all.code === 0) return 'missing';
+    if (all.timedOut) return 'unknown';
+    // It also fails without any distribution and without WSL. The registry tells these apart.
+    const key = await ask(REG, ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss', '/s', '/v', 'DistributionName']);
+    return key.timedOut || names(key).some(line => /\sREG_SZ\s+Claude-WSL$/.test(line)) ? 'unknown' : 'missing';
   },
   guardStatus: () => guest([GUARD, 'status']),
   closeGate: () => guest([GUARD, 'close', 'manual_close']),

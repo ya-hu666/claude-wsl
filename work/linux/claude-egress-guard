@@ -88,9 +88,15 @@ class Lock:
     def __exit__(self, *args):
         self.file.close()
 
+class NoRoute(Exception):
+    pass
+
 def current_gateway():
     routes = json.loads(call(['/usr/sbin/ip', '-j', 'route']).stdout)
-    return str(ipaddress.IPv4Address(next(r['gateway'] for r in routes if r['dst'] == 'default')))
+    gateway = next((r['gateway'] for r in routes if r.get('dst') == 'default' and r.get('gateway')), None)
+    if gateway is None:
+        raise NoRoute('There is no default route')
+    return str(ipaddress.IPv4Address(gateway))
 
 def cleanup_stale_local_feature(owner_path=None, flag_path=None, boot_path=None):
     owner_path = owner_path or Path('/etc/claude-workspace/local-desktop-owner.json')
@@ -179,6 +185,62 @@ def close_gate(reason, recoverable=False):
     status.update(open=False, reason=reason, expected_ip=EXPECTED,
                   auto_recovery_eligible=recoverable, recovery_successes=0)
     write_status(status)
+
+def close_without_route():
+    """Nothing can be checked now. Whether the gate may open by itself later does not change."""
+    previous = read_status()
+    eligible = previous.get('expected_ip') == EXPECTED and bool(
+        previous.get('open') or previous.get('auto_recovery_eligible'))
+    close_gate('route_missing' if eligible else previous.get('reason', 'manual_resume_required'),
+               recoverable=eligible)
+
+class FailureLog:
+    """Keeps monitor.log small however long the network is away.
+
+    The first failure and every new cause are written at once. Repeats are counted and
+    written as one line per cause, once an hour and when the checks succeed again."""
+    LIMIT = 20  # Lines per hour, and causes that are told apart.
+    OTHER = json.dumps({'event': 'egress_check_failed', 'probes': []})
+
+    def __init__(self):
+        self.repeats, self.lines, self.failing, self.since = {}, 0, False, time.monotonic()
+
+    def write(self, entry):
+        self.lines += 1
+        print(json.dumps({'at': int(time.time()), **entry}), flush=True)
+
+    def summarize(self):
+        for key, count in self.repeats.items():
+            if count:
+                self.write({**json.loads(key), 'repeated': count})
+
+    def next_hour(self):
+        if time.monotonic() - self.since >= 3600:
+            self.summarize()
+            self.repeats = {key: 0 for key, count in self.repeats.items() if count}
+            self.lines, self.since = 0, time.monotonic()
+
+    def failed(self, event, **details):
+        self.failing = True
+        self.next_hour()
+        key = json.dumps({'event': event, **details}, sort_keys=True)
+        if key not in self.repeats and self.lines < self.LIMIT:
+            self.repeats[key] = 0
+            self.write(json.loads(key))
+        else:
+            if key not in self.repeats and len(self.repeats) >= self.LIMIT:
+                key = self.OTHER
+            self.repeats[key] = self.repeats.get(key, 0) + 1
+
+    def succeeded(self):
+        self.next_hour()
+        if self.failing and self.lines < self.LIMIT:
+            self.summarize()
+            self.repeats = {}
+            self.write({'event': 'egress_check_recovered'})
+        self.failing = False
+
+FAILURES = FailureLog() if sys.argv[1:2] == ['monitor'] else None
 
 WORKERS = {}
 worker_context = None
@@ -324,12 +386,21 @@ def explain(status, starting=False):
     if status.get('open'):
         if monitor_alive() and lease_active():
             return f'网络正常，固定 IP：{EXPECTED}'
+        if monitor_alive():
+            # The computer slept, or the checks were not answered for a while.
+            return ('网络暂时断开：正在重新核验固定 IP，通过后会自动联网，一般不到半分钟。'
+                    '如果一直不恢复，请在 Claude-WSL 界面点“恢复网络”。')
         return '网络已断开：出口守卫没有运行。请打开 Claude-WSL 界面，点“恢复网络”。'
     if EXPECTED == 'unconfigured':
         return '网络已断开：还没有设置固定 IP。请在 Claude-WSL 界面填写。'
     reason = status.get('reason')
     if reason == 'manual_close' and not starting:
         return '网络已断开：之前手动断网了。请在 Claude-WSL 界面点“恢复网络”。'
+    if reason == 'route_missing' and not starting:
+        return '网络已断开：WSL 暂时没有默认路由，可能是 Windows 的网络在切换。恢复后会自动核验并联网。'
+    if reason == 'recovery_checks_pending' and not starting:
+        return (f'网络暂时断开：检测已恢复正常，正在自动复核（{status.get("recovery_successes", 0)}/{AUTO_RECOVERY_CHECKS}），'
+                '通过后会自动联网，不用操作。')
     if others:
         return (f'网络已断开：网站看到的 IP 是 {"、".join(others)}，预期是 {EXPECTED}。'
                 '请在 Claude-WSL 界面检查代理和固定 IP，再点“保存并应用”。')
@@ -401,9 +472,15 @@ def evaluate(resume=False):
         status['last_auto_recovery_at'] = previous['last_auto_recovery_at']
     if not ok:
         status['last_failure'] = {'at': time.time(), 'probes': results}
-        print(json.dumps({'event': 'egress_check_failed', 'probes': results}), flush=True)
-    elif previous.get('last_failure'):
-        status['last_failure'] = previous['last_failure']
+        if FAILURES:
+            FAILURES.failed('egress_check_failed', probes=sorted(results, key=lambda p: p['endpoint']))
+        else:
+            print(json.dumps({'event': 'egress_check_failed', 'probes': results}), flush=True)
+    else:
+        if FAILURES:
+            FAILURES.succeeded()
+        if previous.get('last_failure'):
+            status['last_failure'] = previous['last_failure']
     write_status(status)
     return status
 
@@ -438,10 +515,14 @@ elif action == 'monitor':
                 ensure_policy(current_gateway())
                 evaluate()
         except Exception as error:
-            print(f'Guard error: {error}', flush=True)
+            no_route = isinstance(error, NoRoute)
+            if no_route:
+                FAILURES.failed('no_default_route')
+            else:
+                FAILURES.failed('guard_error', error=f'{type(error).__name__}: {error}'[:500])
             try:
                 with Lock():
-                    close_gate('monitor_error')
+                    close_without_route() if no_route else close_gate('monitor_error')
             except Exception:
                 pass  # The timed kernel lease expires without userspace help.
         time.sleep(max(0.1, 5 - (time.monotonic() - started)))
@@ -524,7 +605,7 @@ elif action == 'remote-policy':
         was_open = bool(read_status().get('open', False))
         try:
             gateway = current_gateway()
-        except (StopIteration, KeyError):
+        except NoRoute:
             gateway = (STATE / 'gateway').read_text().strip()
         ensure_policy(gateway)
         start_monitor()

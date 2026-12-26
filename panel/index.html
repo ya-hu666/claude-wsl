@@ -227,6 +227,7 @@ const REASONS = {
   egress_check_failed: '出口 IP 检测未通过，已自动断网。', recovery_checks_pending: '检测已恢复正常，正在连续复核。',
   boot_or_policy_change: '刚启动或策略有变，等待核验。', manual_resume_required: '需要点“恢复网络”重新核验。',
   exit_changed: '出口 IP 刚更换，等待核验。', check_unanswered: '有一次检测没有响应，正在重试。', invalid_proxy_configuration: '代理配置无效或启动失败。',
+  route_missing: 'WSL 暂时没有默认路由，可能是 Windows 的网络在切换。恢复后会自动核验并联网。',
   monitor_error: '守卫监控出错，点“恢复网络”重试。', preflight_error: '启动前检查出错，点“恢复网络”重试。',
 };
 // egressTouched: the field differs from the saved address, so the status must not replace it. egressTyped: by hand.
@@ -266,13 +267,16 @@ function showStatus(s) {
   $('moved').hidden = !s.window || inWindow; $('nav').hidden = $('main').hidden = !$('moved').hidden;
   const g = s.guard, rows = [];
   if (s.distro === 'missing') verdict('还没有安装', 'wait', '先填好订阅和固定 IP，再选择安装内容。');
+  else if (s.distro === 'unknown') verdict('暂时无法读取 WSL 状态', 'wait', '电脑刚唤醒时可能要等一会儿，这里会自动重试，不用重新安装。一直这样就重启电脑。');
   else if (s.distro === 'busy') verdict('正在' + s.job.title, 'wait', '请保持这个窗口打开。');
   else if (env?.unfinished) verdict('上次安装没有完成', 'wait', '核对设置后点“继续安装”，会从中断的地方接着装。');
   else if (s.distro === 'stopped') verdict('未运行', 'wait', unknown() ? '没有找到安装记录。请到“安装内容”里点“更新或继续安装”。' : '点“恢复网络”启动并核验固定 IP。');
   else if (!g) verdict('无法读取守卫状态', 'bad', s.guardError || '');
   else if (s.protected) verdict('固定 IP 已生效', 'ok', '当前 IP：' + g.expectedIp);
-  else verdict('网络已断开', 'bad', g.open ? '守卫监控未在运行，内核放行已过期。点“恢复网络”重试。'
-    : (REASONS[g.reason] || g.reason || '') + (g.reason === 'recovery_checks_pending' ? `（${g.recovery.join('/')}）` : ''));
+  else if (g.open && g.monitorAlive) verdict('正在重新核验', 'wait', '电脑休眠过，或检测有一会儿没有响应。核验通过后会自动联网，一般不到半分钟。');
+  else if (g.reason === 'recovery_checks_pending' && g.monitorAlive) verdict('正在自动恢复', 'wait', `检测已恢复正常，正在连续复核（${g.recovery.join('/')}），通过后会自动联网。`);
+  else verdict('网络已断开', 'bad', !g.monitorAlive && (g.open || g.automatic) ? '守卫监控未在运行。点“恢复网络”重试。'
+    : (REASONS[g.reason] || g.reason || '') + (g.reason === 'egress_check_failed' && g.automatic ? '检测恢复正常后会自动联网。' : ''));
   if (g) {
     const pinned = g.expectedIp && g.expectedIp !== 'unconfigured' ? g.expectedIp : '';
     rows.push(['固定 IP', pinned || '未设置']);
@@ -290,6 +294,8 @@ function showStatus(s) {
   }));
   showJob(s.job);
   buttons(s);
+  // The page was opened while WSL did not answer.
+  if (env?.distro === 'unknown' && !['unknown', 'busy'].includes(s.distro)) { env.distro = s.distro; loadEnvironment(); }
   // Setup changes what is installed, so read it again when the job ends.
   if (s.distro === 'busy') setupSeen = true;
   else if (setupSeen && !s.job?.running) { setupSeen = false; loadEnvironment(); loadConfig().catch(() => {}); }
@@ -333,7 +339,9 @@ function buttons(s = last) {
   $('beginRow').hidden = $('nextRow').hidden = !missing && !unfinished;
   $('begin').textContent = unfinished ? '核对设置并继续' : '开始设置';
   $('start').disabled = $('apply').disabled = locked || !s.proxyBinary;
-  $('close').disabled = $('stop').disabled = locked || s.distro !== 'running';
+  $('stop').disabled = locked || s.distro !== 'running';
+  // A long download must not keep anybody from closing the network.
+  $('close').disabled = dead || s?.distro !== 'running' || (locked && !(s.job?.running && s.job.closable));
   $('install').disabled = $('update').disabled = $('reinstall').disabled = locked || !env || !ready();
   $('apps').disabled = locked || !s.protected;
   $('updateApps').disabled = $('uninstall').disabled = $('adopt').disabled = $('dropFirst').disabled = $('drop').disabled = locked || !env;
@@ -343,7 +351,7 @@ function buttons(s = last) {
   for (const b of $('launch').children) b.disabled = locked;
 }
 
-// ---- subscription. sub: { host, saved, refreshable, nodes, groups }
+// ---- subscription. id: what this window loaded, or the saved one. version: of the nodes. sub: { id, version, host, saved, refreshable, nodes, groups }
 const GROUPS = { fallback: '按顺序自动切换', 'url-test': '自动选最快', 'load-balance': '负载均衡', select: '固定用第一个' };
 function fill(select, first, wanted) {
   const nodes = sub.nodes?.map(n => new Option(n.name, n.name)) ?? [];
@@ -375,10 +383,10 @@ function exitKind() {
 // source: { url }, { verge: true }, { content, name }, or nothing for the saved one.
 async function readSubscription(source) {
   say(source ? '正在读取订阅，第一次需要先下载代理程序，请稍等……' : '正在读取节点……');
-  const r = await act('subscription', source || {});
+  const r = await act('subscription', source || { id: sub.id });
   if (!r?.ok) { if (r) say(r.steps.at(-1).detail, 'bad'); return false; }
   const has = name => [...r.nodes, ...r.groups].some(n => n.name === name);
-  sub = { host: r.host, saved: !source && sub?.saved, refreshable: sub?.refreshable, nodes: r.nodes, groups: r.groups };
+  sub = { id: r.id, version: r.version, host: r.host, saved: !source && sub?.saved, refreshable: sub?.refreshable, nodes: r.nodes, groups: r.groups };
   if (source) { $('subUrl').value = ''; if (!has(wantedNode)) wantedNode = ''; if (!has(wantedExit)) wantedExit = ''; }
   showSubscription();
   say(`读取成功，共 ${count(r)}。`, 'ok');
@@ -402,7 +410,12 @@ $('file').onchange = async () => {
 $('subUrl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('subLoad').click(); } };
 $('subChange').onclick = () => { showSubscription(true); $('subUrl').focus(); };
 $('subRemove').onclick = () => { sub = null; wantedNode = wantedExit = ''; F.exitKind.value = 'proxy'; showSubscription(); say('已移除，保存后生效。', 'wait'); };
-$('subUpdate').onclick = async () => { const r = await act('subscription-update'); if (r) r.ok ? (await loadConfig(), say('节点已更新。', 'ok')) : say(r.steps.at(-1).detail, 'bad'); };
+$('subUpdate').onclick = async () => {
+  const r = await act('subscription-update');
+  if (!r) return;
+  if (r.nodes) { Object.assign(sub, { version: r.version, nodes: r.nodes, groups: r.groups }); await loadConfig(); }
+  r.ok ? say('节点已更新。', 'ok') : say(r.steps.at(-1).detail, 'bad');
+};
 for (const b of document.getElementsByName('exitKind')) b.onchange = () => { exitKind(); if (kind() === 'subscription' && !sub) say('请先读取订阅。', 'wait'); else needNodes(); };
 
 // ---- installation
@@ -609,14 +622,15 @@ function collect() {
     return { origin: el.dataset.origin, name: v('name'), type: v('type'), server: v('server'), port: v('port').trim(), username: v('username'), password: v('password'), extra };
   });
   const exit = kind() === 'subscription' ? { type: 'subscription', node: $('exitNode').value } : { type: F.xType.value, server: F.xServer.value, port: F.xPort.value.trim(), username: F.xUser.value, password: F.xPass.value };
-  return { subscription: sub ? { node: kind() === 'subscription' ? '' : $('subNode').value } : null, nodes: sub ? [] : nodes, exit, egressIp: F.egress.value };
+  return { subscription: sub ? { id: sub.id, node: kind() === 'subscription' ? '' : $('subNode').value } : null, nodes: sub ? [] : nodes, exit, egressIp: F.egress.value };
 }
 async function loadConfig() {
   const c = await api('config');
   $('nodes').replaceChildren();
   c.nodes.forEach(addNode);
   $('chain').open = c.nodes.length > 0;
-  sub = c.subscription ? { host: c.subscription.host, saved: true, refreshable: c.subscription.refreshable, ...(sub?.host === c.subscription.host ? { nodes: sub.nodes, groups: sub.groups } : {}) } : null;
+  const { id, version, host, refreshable } = c.subscription ?? {};
+  sub = c.subscription ? { id, version, host, saved: true, refreshable, ...(sub?.version === version ? { nodes: sub.nodes, groups: sub.groups } : {}) } : null;
   wantedNode = c.subscription?.node ?? ''; wantedExit = c.exit?.type === 'subscription' ? c.exit.node : '';
   F.exitKind.value = wantedExit ? 'subscription' : 'proxy';
   showSubscription();
@@ -627,10 +641,10 @@ async function loadConfig() {
 }
 
 let polling = false;
-async function poll() {
+async function poll(fresh = false) {
   if (polling || dead || document.hidden) return;
   polling = true;
-  try { showStatus(await api('status')); }
+  try { showStatus(await api(fresh === true ? 'status?fresh' : 'status')); }
   catch (e) { last = null; buttons(); verdict(dead ? '会话已失效' : '面板已退出', 'bad', dead ? e.message : '请关掉这个窗口，再重新打开 Claude-WSL。固定 IP 的保护不受影响。'); }
   finally { polling = false; }
 }
@@ -646,7 +660,12 @@ async function act(name, data = {}) {
   finally { clearInterval(timer); busy = false; buttons(); poll(); }
 }
 $('start').onclick = () => act('start');
-$('close').onclick = () => act('close');
+$('close').onclick = async () => {
+  if (!last?.job?.running) return act('close');
+  try { await api('close', {}); say('已断网，点“恢复网络”之前不会联网。正在进行的下载会中断，可以以后再做一次。', 'wait'); }
+  catch (e) { say(e.message, 'bad'); }
+  poll();
+};
 $('stop').onclick = () => { if (confirm('会关闭 Claude-WSL 里的所有程序，未保存的工作会丢失。继续？')) act('stop'); };
 $('add').onclick = () => addNode().querySelector('input').focus();
 F.egress.oninput = () => { egressTouched = egressTyped = true; };
@@ -669,7 +688,7 @@ loadConfig().catch(e => say(e.message, 'bad'));
 poll(); setInterval(() => { if (last?.job?.running) poll(); }, 1000); setInterval(poll, 5000);
 loadEnvironment();
 loadUpdate();
-document.addEventListener('visibilitychange', poll);
+document.addEventListener('visibilitychange', () => poll(true));
 </script>
 </body>
 </html>

@@ -9,7 +9,7 @@ Claude Code / 浏览器 → 只有回环的网络空间 → 出口守卫 → 订
 ```
 
 - **隔离**：程序所在的网络空间没有外网网卡，绕不过代理，也看不到 Windows 磁盘。
-- **守卫**：每 5 秒从两个站点核对出口 IP，其中一个没响应时由第三个站点顶上。地址不符立即断网，凑不齐两个正确答复时先重试，距上次核验超过 12 秒仍不行就断网。守卫本身停止后，内核也会在 12 秒内自动断网。
+- **守卫**：每 5 秒从两个站点核对出口 IP，其中一个没响应时由第三个站点顶上。地址不符立即断网，凑不齐两个正确答复时先重试，距上次核验超过 12 秒仍不行就断网。电脑休眠或网络短暂中断后，连续三次核对正确会自动恢复。守卫本身停止后，内核也会在 12 秒内自动断网。
 - **控制面板**：配置代理和固定 IP、查看状态、一键断网。
 
 ## 安装
@@ -101,6 +101,7 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 | 把截图或复制的文件交给 Claude Code | `.\Claude-WSL paste`，再到 Claude Code 里粘贴路径 |
 | 把项目导出成 ZIP | `.\Claude-WSL export my-app`，保存在 Windows 的“下载”文件夹 |
 | 在 Windows 浏览器打开开发服务 | `.\Claude-WSL forward 5173`，再打开 `http://localhost:5173` |
+| 断网时接回 tmux 里的任务 | `.\Claude-WSL offline` |
 | 查看断网原因 | `.\Claude-WSL status`。Claude Code 的状态栏也会显示 |
 | 安装系统软件包 | `.\Claude-WSL maintenance`，再运行 `apt-get install maven` |
 | 清理以前导入的文件 | `.\Claude-WSL clean-imports` |
@@ -111,11 +112,13 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 
 **关掉窗口后让任务继续**：运行 `.\Claude-WSL shell`，用 `tmux new -s my-app` 开一个会话，在里面运行 `claude`。关掉窗口后，再打开 `shell` 运行 `tmux attach -t my-app` 就能接回来。“全部停止”和重启电脑仍会结束任务。
 
+**断网时查看任务**：网络核验不通过时 `shell` 打不开。运行 `.\Claude-WSL offline`，同样可以用 `tmux attach` 接回、保存或停止已有的任务。它不会恢复网络。
+
 **网络规则**：里面只有回环网卡，所有流量都走 `http://127.0.0.1:3128`。git、SSH、npm、Maven、Gradle 和 Node 的 `fetch` 已经设置好，不认代理的程序会提示“Network is unreachable”。开发服务在外面打不开也是隔离的结果，请用上面的 `forward`。
 
 **时区**：默认是 UTC。要修改，在 `maintenance` 里运行 `echo Asia/Tokyo > /etc/claude-workspace/timezone`，新开的窗口生效。
 
-手动断网后，保护不会自行解除。点“恢复网络”，或启动任一程序，会重新核验并放行。
+手动断网后，保护不会自行解除。下载或更新应用期间也可以点“立即断网”，正在进行的下载会中断。点“恢复网络”，或启动任一程序，会重新核验并放行。
 
 ## 限制
 

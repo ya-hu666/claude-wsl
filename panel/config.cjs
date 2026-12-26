@@ -81,7 +81,7 @@ function publicView(dir) {
   try {
     const { nodes, exit, subscription: sub } = load(dir);
     return {
-      subscription: sub && { host: subscription.label(sub), refreshable: Boolean(sub.url || sub.path), node: sub.node ?? '', updatedAt: sub.updatedAt },
+      subscription: sub && { id: subscription.sourceId(sub), version: sub.file, host: subscription.label(sub), refreshable: Boolean(sub.url || sub.path), node: sub.node ?? '', updatedAt: sub.updatedAt },
       nodes: nodes.map(n => ({
         origin: n.name, name: n.name, type: n.type, server: n.server, port: n.port,
         username: n.username ?? '', hasPassword: Boolean(n.password),

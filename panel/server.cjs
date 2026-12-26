@@ -9,6 +9,7 @@ const subscription = require('../runtime/subscription.cjs');
 
 // Windows PowerShell adds the place in the script to an error, which only hides the message.
 const plain = text => text.replace(/^(?:At |所在位置 ).*:\d+ .*(?:\r?\n[ +].*)*$/gm, '').trim();
+const CHANGED = '保存的订阅已在另一个窗口里改过，没有作任何改动。请重新读取订阅，或刷新页面后再保存。';
 const tail = r => (plain(r.err) || r.out || `退出码 ${r.code}`).slice(-800);
 
 // Written by GitHub into its archives. A clone has a placeholder instead.
@@ -31,7 +32,38 @@ function guestDigest(root) {
 
 function createPanel({ root, system, token = randomBytes(24).toString('hex'), restart = () => {}, windowed = () => false }) {
   let job = null;
-  let pending = null; // A loaded subscription that is not saved yet.
+  // Loaded subscriptions that are not saved yet, by the id that their page received. Every window has its own.
+  const pending = new Map();
+  const choose = input => {
+    const id = input?.subscription?.id;
+    if (!input?.subscription) return null;
+    if (pending.has(id)) return pending.get(id);
+    let saved = null;
+    try { saved = subscription.readInfo(config.paths(root).dir); } catch {}
+    if (!saved || subscription.sourceId(saved) !== id) throw new config.InputError(CHANGED);
+    return null; // Keep the saved one.
+  };
+  // One read of the state serves every open window. Everything that may change it drops the last one.
+  const SHARE = 4000;
+  let seen = null; // { at, done, state }
+  const forget = () => { seen = null; };
+  function observe(fresh) {
+    if (fresh || !seen || (seen.done && Date.now() - seen.at > SHARE)) {
+      const mine = seen = { at: Date.now(), done: false };
+      mine.state = (async () => {
+        const distro = await system.distro();
+        return { distro, guard: distro === 'running' ? await system.guardStatus() : null };
+      })();
+      mine.state.then(() => { mine.done = true; }, () => { if (seen === mine) seen = null; });
+    }
+    return seen.state;
+  }
+  // For changes, which must not guess.
+  const settledDistro = async () => {
+    const distro = await system.distro();
+    if (distro === 'unknown') throw Object.assign(new Error('暂时无法读取 WSL 状态，请稍后再试；一直这样就重启电脑。'), { status: 503 });
+    return distro;
+  };
   const version = readVersion(root);
   // Phases of Setup.ps1 that begin once the Linux files are in place.
   const DEPLOYED = ['核验固定 IP', '安装应用'];
@@ -49,25 +81,25 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     return { version, clone: fs.existsSync(path.join(root, '.git')), latest: { sha: latest.sha, date: latest.date }, available: Boolean(version && version.sha !== latest.sha) };
   }
 
-  async function status() {
+  async function status(fresh = false) {
     const window = windowed();
     // Asking a distribution would start it, possibly while setup is deleting it.
     if (job?.running && job.setup) return { distro: 'busy', proxyBinary: true, protected: false, guard: null, job, window, version: version?.sha };
-    const distro = await system.distro();
+    const { distro, guard } = await observe(fresh);
     const result = { distro, proxyBinary: system.hasProxyBinary(root), protected: false, guard: null, job, window, version: version?.sha };
     if (distro !== 'running') return result;
-    const r = await system.guardStatus();
     try {
-      const s = JSON.parse(r.out);
+      const s = JSON.parse(guard.out);
       result.guard = {
         open: Boolean(s.open), monitorAlive: Boolean(s.monitor_alive), expectedIp: s.expected_ip ?? null,
         reason: s.reason ?? null, checkedAt: s.checked_at ?? null, probes: s.probes ?? [],
         lastFailure: s.last_failure ?? null, lastRecovery: s.last_auto_recovery_at ?? null,
+        automatic: Boolean(s.auto_recovery_eligible),
         recovery: [s.recovery_successes ?? 0, s.auto_recovery_checks ?? 3],
       };
       // The kernel lease is the ground truth; status.json alone can be stale.
       result.protected = Boolean(s.open && s.monitor_alive && /elements\s*=/.test(s.kernel_lease || ''));
-    } catch { result.guardError = tail(r); }
+    } catch { result.guardError = tail(guard); }
     return result;
   }
 
@@ -75,6 +107,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
   async function runJob(title, work, extra = {}) {
     if (job?.running) throw Object.assign(new Error('另一项操作正在进行。'), { status: 409 });
     const current = job = { title, running: true, ok: null, steps: [], ...extra };
+    forget();
     const step = async (name, action) => {
       const entry = { name, state: 'running', detail: '' };
       current.steps.push(entry);
@@ -91,7 +124,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       current.ok = false;
       if (!current.steps.some(s => s.state === 'failed'))
         current.steps.push({ name: title, state: 'failed', detail: e.message });
-    } finally { current.running = false; system.saveJob?.(root, current); }
+    } finally { current.running = false; forget(); system.saveJob?.(root, current); }
     return current;
   }
 
@@ -102,7 +135,14 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
   // Setup.ps1 prints "== step" lines, curl prints percentages, everything else is the log.
   async function runScript(execute) {
     const current = job;
-    let rest = '';
+    let rest = '', cutting = null;
+    // The script verified the network after the user had closed it, which opened it again.
+    const cut = () => {
+      current.verified = true; // Nothing after this point opens the network.
+      if (!current.cut) return;
+      current.cut = false;
+      cutting = system.closeGate().then(r => { forget(); if (r.code !== 0) current.log.push('断网没有成功，请再点一次“立即断网”。'); });
+    };
     const finish = state => { const s = current.steps.at(-1); if (s?.state === 'running') s.state = state; };
     const line = text => {
       const value = text.replace(/\0|\x1b\[[0-9;]*m/g, '').trim();
@@ -110,7 +150,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (percent && /^[#\s.\d%=O-]+$/.test(value)) { current.percent = Number(percent[1]); return; }
       if (!value || /^[#=O\s-]+$/.test(value)) return;
       current.percent = null;
-      if (value.startsWith('== ')) { finish('done'); current.steps.push({ name: value.slice(3), state: 'running', detail: '' }); }
+      if (value.startsWith('== ')) { cut(); finish('done'); current.steps.push({ name: value.slice(3), state: 'running', detail: '' }); }
       current.log.push(value);
       if (current.log.length > 400) current.log.shift();
     };
@@ -121,6 +161,8 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     });
     line(rest);
     current.percent = null;
+    cut(); // An older Linux side does not print that line.
+    await cutting;
     if (r.code !== 0) {
       const detail = current.log.slice(-6).join('\n') || tail(r);
       const last = current.steps.at(-1);
@@ -163,7 +205,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       checks: list.map(c => ({ name: c.Name, ok: c.Ok, later: c.Later, detail: c.Detail })),
       components: Object.entries(manifest()).map(([name, c]) => ({ name, label: c.label, about: c.about, requires: c.requires, offline: Boolean(c.offline) })),
       distro, installed, unfinished, old,
-      guestOutdated: distro !== 'missing' && !unfinished && !(fs.existsSync(guestFile) && fs.readFileSync(guestFile, 'utf8') === guestDigest(root)),
+      guestOutdated: !['missing', 'unknown'].includes(distro) && !unfinished && !(fs.existsSync(guestFile) && fs.readFileSync(guestFile, 'utf8') === guestDigest(root)),
     };
   }
   async function saveProxy(input) {
@@ -171,12 +213,10 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     fs.mkdirSync(dir, { recursive: true });
     const acl = await system.protect(dir);
     if (acl.code !== 0) throw new Error('无法收紧私有目录权限：' + tail(acl));
-    const saved = config.stage(root, input, true, pending);
-    pending = null;
-    return saved;
+    return config.stage(root, input, true, choose(input));
   }
   async function verifyExit() {
-    const s = await status();
+    const s = await status(true);
     if (!s.protected) throw new Error('环境已装好，但固定 IP 没有通过核验。请检查“代理设置”，点“保存并应用”，成功后再点“重新安装应用”。');
   }
 
@@ -184,7 +224,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     const r = await system.start(root);
     if (r.code === 0) return r;
     // The launcher only reports that verification failed; the guard knows what the sites saw.
-    const probes = await status().then(s => s.guard?.probes ?? [], () => []);
+    const probes = await status(true).then(s => s.guard?.probes ?? [], () => []);
     const seen = [...new Set(probes.map(p => p.ip).filter(Boolean))];
     const hint = '\n如果这就是供应商给你的固定 IP，请把“最终出口 IP”改成它，再点“保存并应用”。如果不认识这个地址，不要改，请检查代理信息。';
     if (r.err) throw new Error(tail(r) + (r.err.includes('网站看到的 IP 是') ? hint : ''));
@@ -192,21 +232,22 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     throw new Error('两个检测站点都没有响应。请检查订阅是否可用，以及固定 IP 代理的地址、端口和密码。如果都正确，点“更新”会重新检查防火墙规则。');
   });
 
-  // One long step. Answers at once; the page follows it through the status.
+  // The Linux scripts name the next step themselves, once the network is verified.
+  const VERIFY = '启动并核验固定 IP';
+  // One long script. Answers at once; the page follows it through the status.
   function follow(title, name, execute) {
     if (job?.running) throw Object.assign(new Error('另一项操作正在进行。'), { status: 409 });
-    runJob(title, () => runScript(execute), { log: ['== ' + title], percent: null }).catch(() => {});
-    job.steps.push({ name, state: 'running', detail: '' });
+    runJob(title, () => { job.steps.push({ name, state: 'running', detail: '' }); return runScript(execute); }, { log: ['== ' + title], percent: null, closable: true }).catch(() => {});
     return job;
   }
 
   const actions = {
-    validate: async input => { requireBinary(); config.stage(root, input, false, pending); return { ok: true }; },
+    validate: async input => { requireBinary(); config.stage(root, input, false, choose(input)); return { ok: true }; },
     apply: async input => {
       requireBinary();
-      config.stage(root, input, false, pending);
+      config.stage(root, input, false, choose(input));
       return runJob('保存并应用', async (step, note) => {
-        const distro = await system.distro();
+        const distro = await settledDistro();
         if (distro === 'running') await step('先断开当前网络', () => system.closeGate());
         let saved;
         await step('写入代理配置', async () => { saved = await saveProxy(input); });
@@ -234,7 +275,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (!Array.isArray(components) || components.some(c => !Object.hasOwn(known, c))) throw new config.InputError('有不认识的组件。');
       if (mode === 'reinstall' && confirm !== true) throw new config.InputError('请先确认删除旧环境。');
       if (job?.running) throw Object.assign(new Error('另一项操作正在进行。'), { status: 409 });
-      const distro = await system.distro();
+      const distro = await settledDistro();
       if (mode !== 'install' && distro === 'missing') throw new config.InputError('还没有安装，请刷新页面。');
       const found = await installation(distro, mode !== 'reinstall');
       const resume = mode !== 'reinstall' && Boolean(found.unfinished);
@@ -245,7 +286,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       let egressIp;
       if (fresh) {
         if (!proxy?.egressIp?.trim()) throw new config.InputError(resume ? '上次安装没有完成。请核对代理和固定 IP，再点“继续安装”。' : '请填写固定 IP（网站看到的地址）。');
-        ({ egressIp } = config.stage(root, proxy, false, pending));
+        ({ egressIp } = config.stage(root, proxy, false, choose(proxy)));
       }
       const args = [...(components.length ? ['-Components', components.join(',')] : []), ...(egressIp ? ['-ExpectedIp', egressIp] : []), ...(mode === 'reinstall' ? ['-Reinstall'] : [])];
       const title = resume ? '继续安装' : { install: '安装', update: '更新', reinstall: '重新安装' }[mode];
@@ -276,7 +317,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
         return system.setup(root, ['-Adopt']);
       });
       // The firewall now admits only the proxy of this folder.
-      if (await system.distro() === 'running') await start(step);
+      if (await settledDistro() === 'running') await start(step);
     }),
     // Only the copy in another folder. Both versions share one Linux, so it stays unless linux is true.
     'remove-old': async ({ confirm, folder, linux, backup }) => {
@@ -289,7 +330,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
         job.setup = false;
         if (linux) return note('Linux 环境已删除', '要继续用新版，请核对固定 IP，再点“安装”。');
         // The old proxy may have been the one in use.
-        if (fs.existsSync(path.join(config.paths(root).dir, 'exit.json')) && await system.distro() === 'running') await start(step);
+        if (fs.existsSync(path.join(config.paths(root).dir, 'exit.json')) && await settledDistro() === 'running') await start(step);
       }, { setup: true, log: [], percent: null });
       running.catch(() => {});
       await Promise.race([running, new Promise(resolve => setTimeout(resolve, 50))]);
@@ -299,7 +340,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (confirm !== true || typeof backup !== 'boolean') throw new config.InputError('请先确认卸载。');
       const running = runJob('卸载', async (step, note) => {
         await runScript(onText => system.setup(root, ['-Uninstall', ...(backup ? [] : ['-NoBackup'])], onText));
-        pending = null;
+        pending.clear();
         note('最后一步', `关掉这个窗口，再删除这个文件夹：${root}\n如果之后其他 WSL 程序不能联网，请重启电脑。`);
       }, { setup: true, log: [], percent: null });
       running.catch(() => {});
@@ -307,7 +348,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       return job;
     },
     // With a link or a configuration: load it for the form. Without: list the saved subscription.
-    subscription: async ({ url, verge, content: given, name }) => {
+    subscription: async ({ url, verge, content: given, name, id }) => {
       const { dir } = config.paths(root);
       const saved = subscription.readInfo(dir);
       const file = verge ? system.clashVergeConfig() : null;
@@ -315,22 +356,30 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (given !== undefined && (typeof given !== 'string' || !given.trim())) throw new config.InputError('这个文件是空的。');
       const source = url ? { url } : file ? { path: file } : given ? { name: String(name || '配置文件').slice(0, 80) } : null;
       if (!source && !saved) throw new config.InputError('请粘贴订阅链接。');
+      if (!source && id && id !== subscription.sourceId(saved)) throw new config.InputError(CHANGED);
       if (url) { try { source.url = subscription.parseLink(url); } catch (e) { throw new config.InputError(e.message); } }
-      let found;
+      let found, loaded = { id: saved && subscription.sourceId(saved), version: saved?.file };
       const result = await runJob('读取订阅', async step => {
         if (!system.hasProxyBinary(root)) await step('下载代理程序', () => system.fetchProxyProgram(root));
         const content = url ? await step('下载订阅', () => subscription.download(source.url, system.downloadWithSystemProxy))
           : file ? subscription.readFile(file) : given ? Buffer.from(given) : fs.readFileSync(path.join(dir, saved.file));
         found = await step('读取节点和策略组', () => subscription.readContent(system.proxyProgram(root), content));
-        if (source) pending = { ...source, content, ...found };
-      });
-      return { ...result, ...found, host: subscription.label(source || saved) };
+        if (!source) return;
+        loaded = { id: randomBytes(12).toString('hex'), version: subscription.fileName(content) };
+        pending.set(loaded.id, { ...source, content, ...found });
+        if (pending.size > 4) pending.delete(pending.keys().next().value); // Up to 20 MB each.
+      }, { closable: true });
+      return { ...result, ...found, ...loaded, host: subscription.label(source || saved) };
     },
-    'subscription-update': () => runJob('更新订阅', async step => {
-      const { dir } = config.paths(root);
-      await step('下载并检查节点', async () => { if (!await subscription.refresh(dir, system.proxyProgram(root), system.downloadWithSystemProxy)) throw new Error('这份配置是手动导入的，请重新导入。'); });
-      if (await system.distro() === 'running') await start(step);
-    }),
+    'subscription-update': async () => {
+      let found; // The page still lists the old nodes. It needs the new ones even if the start below fails.
+      const result = await runJob('更新订阅', async step => {
+        const { dir } = config.paths(root);
+        await step('下载并检查节点', async () => { if (!(found = await subscription.refresh(dir, system.proxyProgram(root), system.downloadWithSystemProxy))) throw new Error('这份配置是手动导入的，请重新导入。'); });
+        if (await settledDistro() === 'running') await start(step);
+      });
+      return { ...result, ...found };
+    },
     open: async ({ name }) => {
       if (!['code', 'desktop', 'browser', 'files', 'trial', 'import-files', 'import-folder', 'import-project', 'paste', 'export', 'diagnose'].includes(name)) throw new config.InputError('请求格式不正确。');
       // The result of these is only shown in their window.
@@ -343,7 +392,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (state.error) throw new config.InputError(state.error);
       if (state.clone) throw new config.InputError('这份程序是用 Git 克隆的，请运行 git pull 更新。');
       if (!state.available) throw new config.InputError('已经是最新版本。');
-      const result = await runJob('更新程序', step => step('下载新版并替换程序文件', () => system.updateProject(root, state.latest.sha)));
+      const result = await runJob('更新程序', step => step('下载新版并替换程序文件', () => system.updateProject(root, state.latest.sha)), { closable: true });
       // The new files only take effect in a new process. The page reloads when it answers.
       if (result.ok) setTimeout(restart, 500);
       return result;
@@ -354,13 +403,26 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       return runJob(title, step => step(title, () => system.assist(root, what)));
     },
     shortcut: () => runJob('创建桌面快捷方式', step => step('创建桌面快捷方式', () => system.assist(root, 'shortcut'))),
-    apps: () => follow('安装应用', '下载并安装应用', onText => system.installApps(root, onText)),
-    'update-apps': () => follow('更新应用和系统补丁', '下载并安装更新', onText => system.updateApps(root, onText)),
+    apps: () => follow('安装应用', VERIFY, onText => system.installApps(root, onText)),
+    'update-apps': () => follow('更新应用和系统补丁', VERIFY, onText => system.updateApps(root, onText)),
     start: () => { requireBinary(); return runJob('恢复网络', start); },
-    close: () => runJob('立即断网', async (step, note) => {
-      if (await system.distro() !== 'running') return note('关闭出口', '发行版未运行，本来就没有网络。');
-      await step('关闭出口', () => system.closeGate());
-    }),
+    // Also while something else runs that does not decide about the network itself.
+    close: async () => {
+      if (job?.running && job.closable) {
+        const current = job;
+        current.cut = !current.verified;
+        if (await settledDistro() === 'running') {
+          const r = await system.closeGate();
+          forget();
+          if (r.code !== 0) throw Object.assign(new Error('断网没有成功：' + tail(r)), { status: 502 });
+        }
+        return { ok: true, during: current.title };
+      }
+      return runJob('立即断网', async (step, note) => {
+        if (await settledDistro() !== 'running') return note('关闭出口', '发行版未运行，本来就没有网络。');
+        await step('关闭出口', () => system.closeGate());
+      });
+    },
     stop: () => runJob('停止 WSL', step => step('停止发行版和专用代理', () => system.stop(root))),
   };
 
@@ -403,7 +465,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (!req.url.startsWith('/api/')) return send(404, { error: '不存在。' });
       if (!authorized(req)) return send(401, { error: '会话已失效，请重新打开 Claude-WSL。' });
       const name = req.url.slice(5);
-      if (req.method === 'GET' && name === 'status') return send(200, await status());
+      if (req.method === 'GET' && (name === 'status' || name === 'status?fresh')) return send(200, await status(name !== 'status'));
       if (req.method === 'GET' && name === 'environment') return send(200, await environment());
       if (req.method === 'GET' && name === 'update') return send(200, await checkUpdate(false));
       if (req.method === 'GET' && name === 'config') return send(200, config.publicView(config.paths(root).dir));
