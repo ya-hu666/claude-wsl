@@ -84,6 +84,8 @@ $env:WSL_UTF8 = '1'
 $ErrorActionPreference='Stop'
 $runId=(Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'-'+$PID+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
 $launchLog=Join-Path $PSScriptRoot ('trial-desktop-launch-'+$runId+'.log')
+$failureTitle='Claude-WSL 桌面启动失败'
+$failureText='桌面启动失败。'
 try {
     $desktopMutexOwned = Enter-TrialMutex 0
     # Older launchers can leave a live window without a Windows mutex.
@@ -159,6 +161,13 @@ try {
         if (-not (Resolve-TrialSession)) { exit 0 }
         $stageExit = Invoke-DesktopStage Run
     }
+    if($stageExit -eq 74){
+        # The desktop was in use. Its log and the lines above name the program and its exit code or signal.
+        $failureTitle='Claude-WSL 桌面意外退出'
+        $failureText='桌面已经正常启动，但在运行中意外退出，未保存的内容可能已丢失。可以重新打开桌面。'
+        $reason=(Get-Content -LiteralPath $launchLog -Encoding utf8 | Where-Object { $_ -match 'exited unexpectedly' } | Select-Object -Last 1)
+        throw ('Desktop ended unexpectedly. Log: '+$launchLog+[Environment]::NewLine+$reason)
+    }
     if($stageExit -ne 0){
         $details=(Get-Content -LiteralPath $launchLog -Tail 12 -ErrorAction SilentlyContinue)-join [Environment]::NewLine
         throw ('Desktop startup failed. Log: '+$launchLog+[Environment]::NewLine+$details)
@@ -170,8 +179,8 @@ try {
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
-            "桌面启动失败。详细错误已保存到：`n$launchLog`n`n$failureMessage",
-            'Claude-WSL 桌面启动失败',
+            "${failureText}详细错误已保存到：`n$launchLog`n`n$failureMessage",
+            $failureTitle,
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     } catch {

@@ -133,6 +133,15 @@ def stop_group(process):
             process.wait()
         except ProcessLookupError:
             pass
+ENDED = 74  # Start-Trial-Desktop.ps1: the desktop was in use, so this is not a failed start.
+def how(process):
+    code = process.poll()
+    return f'signal {-code}, {signal.strsignal(-code)}' if code < 0 else f'exit code {code}'
+def fail(message, running=False):
+    message += '; see ' + str(runtime / 'desktop.log')
+    for stream in (log, sys.stderr):
+        print(time.strftime('%F %T ') + message, file=stream, flush=True)
+    raise SystemExit(ENDED if running else 1)
 def interrupted(signum, frame):
     raise KeyboardInterrupt
 signal.signal(signal.SIGTERM, interrupted)
@@ -140,7 +149,7 @@ try:
     server = subprocess.Popen(['Xephyr', display, '-screen', '1440x900', '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         if server.poll() is not None:
-            raise RuntimeError('Desktop display failed; see ' + str(runtime / 'desktop.log'))
+            fail(f'Xephyr failed to start ({how(server)})')
         # WSLg owns the filesystem socket directory. Xephyr can still use
         # Linux abstract Unix sockets within the existing private netns.
         with socket.socket(socket.AF_UNIX) as probe:
@@ -151,7 +160,7 @@ try:
                 pass
         time.sleep(0.1)
     else:
-        raise RuntimeError('Desktop display did not become ready')
+        fail('Desktop display did not become ready')
     env = os.environ.copy()
     env.update(DISPLAY=display, XAUTHORITY=str(authority), XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(config), XDG_CURRENT_DESKTOP='XFCE', XDG_SESSION_TYPE='x11', GDK_BACKEND='x11', QT_QPA_PLATFORM='xcb', CLAUDE_TRIAL_DISPLAY=display, CLAUDE_TRIAL_RUNTIME=str(runtime))
     env.pop('WAYLAND_DISPLAY', None)
@@ -171,8 +180,8 @@ try:
                 server.wait(timeout=1)
                 break
             except subprocess.TimeoutExpired:
-                failed = 'Xfce session' if session.poll() is not None else 'Clipboard bridge'
-                raise RuntimeError(f"{failed} exited unexpectedly; see {runtime / 'desktop.log'}") from None
+                name, failed = ('Xfce session', session) if session.poll() is not None else ('Clipboard bridge', bridge)
+                fail(f'{name} exited unexpectedly ({how(failed)})', running=started is None)
         if started is not None and time.monotonic() - started >= 8:
             with ready.open('x') as marker:
                 marker.write(token + '\n')
@@ -182,7 +191,8 @@ try:
             break
         time.sleep(0.2)
     if server.poll() not in (None, 0):
-        raise RuntimeError('Xephyr exited unexpectedly; see ' + str(runtime / 'desktop.log'))
+        when = 'while the desktop was running' if started is None else 'before the desktop was ready'
+        fail(f'Xephyr exited unexpectedly {when} ({how(server)})', running=started is None)
 finally:
     stop_group(bridge)
     stop_group(session)

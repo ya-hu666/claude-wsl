@@ -70,4 +70,29 @@ time.sleep(20)""",
     (root / 'dbus-run-session').write_text('#!/usr/bin/python3\nraise SystemExit(1)\n')
     assert 'Xfce session exited unexpectedly' in attempt().stderr
     assert not ready.exists()
+
+    # A display that ends with 0 was closed by the user. The launcher on Windows knows 74.
+    script.write_text(source.replace('>= 8:', '>= 1:'))
+    (root / 'dbus-run-session').write_text('#!/usr/bin/python3\nimport time; time.sleep(20)\n')
+    server = (root / 'Xephyr').read_text()
+    crash = root / 'crash'
+    for early in (True, False):
+        for code, status, text in (('sys.exit(3)', 1, 'exit code 3'), ('os.kill(os.getpid(), 11)', 1, 'signal 11'), ('sys.exit(0)', 0, None)):
+            crash.unlink(missing_ok=True)
+            end = 'time.sleep(.4)' if early else f"while not os.path.exists('{crash}'): time.sleep(.05)"
+            (root / 'Xephyr').write_text(server.replace('time.sleep(20)', f'import os\n{end}\n{code}'))
+            log = runtime / 'desktop.log'
+            log.write_text('')
+            with subprocess.Popen(args, env=env, stderr=subprocess.PIPE, text=True) as child:
+                while not early and child.poll() is None and not (ready.exists() and ready.stat().st_size):
+                    time.sleep(.05)
+                crash.touch()
+                errors = child.communicate(timeout=8)[1]
+            assert child.returncode == (74 if status and not early else status), (early, code, child.returncode, errors)
+            assert not ready.exists()
+            for written in (errors, log.read_text()):
+                if text:
+                    assert text in written and ('before the desktop was ready' if early else 'while the desktop was running') in written, written
+                else:
+                    assert 'unexpectedly' not in written, written
 print('Xfce session checks passed')
