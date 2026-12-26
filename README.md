@@ -49,13 +49,11 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 
 用 Git 克隆的，运行 `git pull` 后同样双击打开。
 
-## 打开 Claude 时自动解锁密钥环
+## Claude Desktop 免密启动
 
-如果打开 Claude 时出现 **Unlock Keyring**，更新 Windows 程序和 Linux 环境后，点控制面板的 **维护 → 设置密钥环自动解锁**，在弹出的本机窗口输入一次已有的 Linux 默认密钥环密码。也可以在程序目录运行 `.\Claude-WSL.cmd keyring`。下次从控制面板启动 Xfce 或单独打开 Claude 时，程序会尝试自动解锁。首次创建密钥环、Claude 账号登录和远程桌面认证仍按原流程进行。
+更新 Linux 环境并完全退出旧版 Claude Desktop 后，从控制面板或 Xfce 打开 Claude 默认不再弹出 **Unlock Keyring**。无需保存密钥环密码。已有的 GNOME 密钥环和其他应用的设置保持不变。首次切换可能需要重新登录 Claude 账号。
 
-此功能默认关闭。密码由当前 Windows 用户的 DPAPI 加密，保存在本目录的 `runtime/keyring.dpapi`。启用后，启动 Xfce 就会解锁整个默认密钥环，同一 Linux 会话中的其他应用也可以访问其中的凭据。只在可信的个人电脑上开启。输入有误、密钥环改密或版本不支持时，仍会出现原来的解锁框。
-
-再次打开此设置可更新密码，直接按回车会删除保存的副本。已解锁的会话不会因此重新上锁。重装或卸载 Linux 环境时会清除保存的副本。
+Claude Desktop 使用 Electron 的 `--password-store=basic`，本机保存的登录凭据不再受系统密钥环保护。请妥善保管 Linux 用户目录和个人备份，避免在共享账户中使用。
 
 ## Xfce 桌面和图标
 

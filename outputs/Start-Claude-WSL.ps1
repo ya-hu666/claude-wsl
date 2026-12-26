@@ -215,10 +215,6 @@ if ($Mode -eq 'Run' -and $Command.Count -eq 1 -and $Command[0] -eq '/usr/local/b
     exit $LASTEXITCODE
 }
 $filePaste = $null
-if ($Mode -eq 'Run' -and $Command[0] -eq '/usr/local/bin/claude-desktop') {
-    . (Join-Path $PSScriptRoot 'Keyring.ps1')
-    Unlock-StandaloneKeyring $taskGateway
-}
 $terminal = '/usr/local/libexec/claude-clipboard-terminal'
 # Leave scripted invocations, CLI flags and tmux command separators alone.
 $interactive = ($Mode -in 'Claude','Shell') -and ![Console]::IsInputRedirected -and ![Console]::IsOutputRedirected -and

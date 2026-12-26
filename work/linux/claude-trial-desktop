@@ -226,7 +226,7 @@ try:
         size = '1440x900'
     width, height = map(int, size.split('x'))
     size = f'{min(1440, max(480, width))}x{min(900, max(320, height))}'
-    server = subprocess.Popen(['Xephyr', display, '-screen', size, '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    server = subprocess.Popen(['Xephyr', display, '-screen', size, '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         if server.poll() is not None:
             desktop_failure('Xephyr', server.returncode, False)
@@ -247,12 +247,7 @@ try:
     env.pop('SESSION_MANAGER', None)
     env['CLAUDE_XFCE_TRIAL'] = '1'
     env['XDG_DATA_DIRS'] = '/usr/local/share/claude-trial:' + (env.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share')
-    unlock = env.pop('CLAUDE_KEYRING_STDIN', '') == '1' and env.get('CLAUDE_CLIPBOARD_MODE') == 'attach-v1'
-    if unlock:
-        print(json.dumps({'kind': 'keyring-v1'}), flush=True)
-    session = subprocess.Popen(['dbus-run-session', '--', '/usr/local/libexec/claude-trial-session',
-                                *(['--unlock'] if unlock else [])], env=env,
-                               stdin=None if unlock else subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    session = subprocess.Popen(['dbus-run-session', '--', '/usr/local/libexec/claude-trial-session'], env=env, stdout=log, stderr=log, start_new_session=True)
     started = time.monotonic()
     last_connection = started
     try:

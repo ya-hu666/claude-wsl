@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1. A real pair of pipes, no WSL or native clipboard access.
+# Windows PowerShell 5.1. A real pair of pipes, no WSL or native clipboard access.
 param([string]$Peer)
 $ErrorActionPreference = 'Stop'
 if ($Peer) {
@@ -33,8 +33,6 @@ if ($Peer) {
         exit 7
     }
     if ($Peer -eq 'desktop') {
-        [Console]::WriteLine('{"kind":"keyring-v1"}')
-        if ([Console]::In.ReadToEnd() -cne 'test-密钥🔑') { throw 'Missing or altered keyring response' }
         [Console]::WriteLine('{"kind":"session","id":"' + $id + '"}')
         Wait-ForMarker 'complete'
         exit 0
@@ -124,37 +122,14 @@ public static class TestClipboard
     # anonymous type names in Windows PowerShell 5.1.
     Add-Type -TypeDefinition ($source + "`nnamespace Fixture {`n" + $mock + "`n}") -ReferencedAssemblies $references
     $log = Join-Path $fixture 'bridge.log'
-    $config = Join-Path $fixture 'Keyring.ps1'
-    $settings = [IO.File]::ReadAllText((Join-Path $root 'outputs/Keyring.ps1'))
-    $settings = $settings.Replace("Join-Path (Split-Path -Parent `$PSScriptRoot) 'runtime/keyring.dpapi'", "Join-Path `$PSScriptRoot 'keyring.dpapi'")
-    if ($settings.Contains('runtime/keyring.dpapi')) { throw 'Unmocked keyring path' }
-    [IO.File]::WriteAllText($config, $settings, [Text.Encoding]::UTF8)
-    . $config
-    function Read-Host { param($Prompt, [switch]$AsSecureString)
-        if (!$AsSecureString) { throw 'Password input must be masked' }
-        if ($forget) { return [Security.SecureString]::new() }
-        ConvertTo-SecureString 'test-密钥🔑' -AsPlainText -Force
-    }
-    $forget = $false
-    & $config -Configure
-    $blob = [IO.File]::ReadAllText((Get-KeyringPath))
-    if ($blob.Contains('test-')) { throw 'Plaintext keyring password' }
-    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-    [Fixture.TestBridge]::Unlock = [Action[IO.Stream]]{ param($stream) Write-KeyringPassword $stream }
     if ([Fixture.TestBridge]::Run('desktop', $log) -ne 0) { throw 'Desktop exited unexpectedly' }
-    if ([Fixture.TestBridge]::Unlock) { throw 'The keyring callback must be one-shot' }
-    $forget = $true
-    & $config -Configure
-    if ([IO.File]::Exists((Get-KeyringPath))) { throw 'Failed to forget keyring' }
     $lines = Get-Content -LiteralPath $log -Raw
     if ([Fixture.TestClipboard]::Writes -ne 1 -or $lines -notmatch 'Skipped busy' -or $lines -notmatch 'Reconnected' -or $lines -match 'b2s=|YWJj|broken') {
         throw 'Invalid frame handling, logging or reconnection failed'
     }
     if (@(Get-ChildItem -LiteralPath $fixture -Filter 'attempt-*').Count -ne 2) { throw 'Unexpected reconnect count' }
-    [Fixture.TestBridge]::Unlock = [Action[IO.Stream]]{ param($stream) throw 'Unexpected keyring request' }
     if ([Fixture.TestBridge]::Run('legacy', $log) -ne 0) { throw 'Old Linux peer failed' }
     if ([Fixture.TestBridge]::Run('test', $log, 'Remote', '1920x1080') -ne 0) { throw 'Remote protocol failed' }
-    if (![Fixture.TestBridge]::Unlock -or (Get-Content -LiteralPath $log -Raw).Contains('test-密钥')) { throw 'Keyring isolation failed' }
     if ([Fixture.TestBridge]::Run('offline', $log) -ne 0 -or
             [IO.File]::ReadAllText((Join-Path $fixture 'failures')) -ne 'xxxx' -or
             [IO.File]::ReadAllText((Join-Path $fixture 'notice')) -ne 'x') {

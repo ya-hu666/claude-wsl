@@ -337,7 +337,6 @@ function Uninstall-Everything([switch]$KeepSettings) {
         # WSL can leave the empty folder behind.
         if ((Test-Path -LiteralPath $InstallDirectory) -and !(Get-ChildItem -LiteralPath $InstallDirectory -Force)) { Remove-Item -LiteralPath $InstallDirectory }
     }
-    [IO.File]::Delete((Join-Path $root 'runtime/keyring.dpapi'))
     if ($RemoveOld) {
         # What the panel knows about the distribution. A new installation uses the settings again.
         foreach ($item in $record, (Join-Path $root 'runtime/guest-version')) { if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item -Force } }

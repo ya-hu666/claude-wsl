@@ -158,7 +158,6 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
   <p class="dim">出错时点“生成诊断报告”。报告保存在“下载”文件夹，密码、订阅链接和公网 IP 会自动去掉，不会上传。</p>
   <div class="actions gap">
     <button type="button" id="diagnose">生成诊断报告</button>
-    <button type="button" id="keyring" hidden>设置密钥环自动解锁…</button>
     <button type="button" id="updateApps" hidden>更新应用和系统补丁</button>
     <button type="button" id="drop">卸载旧版…</button>
     <button type="button" id="reinstall" class="danger" hidden>删除并重新安装…</button>
@@ -352,8 +351,6 @@ function buttons(s = last) {
   $('newsGo').disabled = $('check').disabled = locked;
   $('subLoad').disabled = $('verge').disabled = $('pick').disabled = $('subUpdate').disabled = locked;
   $('launch').hidden = !usable;
-  $('keyring').hidden = !usable || !env?.installed?.includes('gui');
-  $('keyring').disabled = locked;
   $('importHint').hidden = !usable || !env?.installed?.includes('desktop');
   $('xfceStatus').hidden = !usable || !env?.installed?.includes('desktop');
   $('pasteHint').hidden = !usable;
@@ -561,9 +558,6 @@ $('check').onclick = () => loadUpdate(true);
 $('apps').onclick = () => act('apps');
 $('updateApps').onclick = () => { if (confirm('会更新 Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop，可能需要几分钟。请先保存工作，并关闭 Linux 里的 Firefox、Claude Desktop 和 ChatGPT。继续？')) act('update-apps'); };
 $('diagnose').onclick = async () => { if ((await act('open', { name: 'diagnose' }))?.ok) say('请看弹出的黑色窗口，大约需要一分钟。完成后会自动打开报告。', 'ok'); };
-$('keyring').onclick = async () => {
-  if ((await act('open', { name: 'keyring' }))?.ok) say('在弹出的窗口输入默认密钥环密码即可启用。直接按回车可关闭自动解锁。', 'ok');
-};
 $('adopt').onclick = async () => {
   const r = await act('adopt');
   if (!r) return;

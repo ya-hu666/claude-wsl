@@ -20,7 +20,7 @@ case "${1:-}" in
     claude)
         if [[ "${CLAUDE_LOCAL_DESKTOP:-}" == 1 ]]; then exec /usr/local/bin/claude-desktop; fi
         # Keep the Xfce session bus and display so candidates appear inside Xephyr.
-        exec /usr/lib/claude-desktop/claude-desktop --ozone-platform=x11 --proxy-server=http://127.0.0.1:3128 '--proxy-bypass-list=localhost;127.0.0.1;[::1]'
+        exec /usr/lib/claude-desktop/claude-desktop --password-store=basic --ozone-platform=x11 --proxy-server=http://127.0.0.1:3128 '--proxy-bypass-list=localhost;127.0.0.1;[::1]'
         ;;
     *) printf 'Unknown desktop action.\n' >&2; exit 1 ;;
 esac

@@ -43,14 +43,7 @@ if mode:
         os.kill(os.getpid(), 15)
     sys.exit(int(mode))
 time.sleep(20)""",
-        'dbus-run-session': """import os,time,pathlib,sys
-assert os.environ['CLAUDE_XFCE_TRIAL'] == '1'
-assert 'CLAUDE_KEYRING_STDIN' not in os.environ
-if '--unlock' in sys.argv:
-    assert sys.stdin.buffer.read() == b'fixture-secret'
-time.sleep(.45)
-pathlib.Path(os.environ["XDG_RUNTIME_DIR"], "mapped").touch()
-time.sleep(20)""",
+        'dbus-run-session': 'import os,time,pathlib; assert os.environ["CLAUDE_XFCE_TRIAL"] == "1"; time.sleep(.45); pathlib.Path(os.environ["XDG_RUNTIME_DIR"], "mapped").touch(); time.sleep(20)',
     }.items():
         binary = root / name
         binary.write_text('#!/usr/bin/python3\n' + command + '\n')
@@ -72,21 +65,14 @@ time.sleep(20)""",
     desktop.mkdir()
     (desktop / 'trial-claude.desktop').write_text('custom')
     (desktop / '桌面使用说明.txt').write_text('mine')
-    for count in range(3):
+    for count in range(2):
         trial = dict(env, CLAUDE_CLIPBOARD_STDIO='1')
         if count:
             trial['CLAUDE_CLIPBOARD_MODE'] = 'attach-v1'
-        if count == 2:
-            trial['CLAUDE_KEYRING_STDIN'] = '1'
         with subprocess.Popen(args, env=trial, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
             try:
                 assert select.select([child.stdout], [], [], 4)[0]
                 greeting = json.loads(child.stdout.readline())
-                if count == 2:
-                    assert greeting == {'kind': 'keyring-v1'}
-                    child.stdin.write(b'fixture-secret')
-                    child.stdin.close()
-                    greeting = json.loads(child.stdout.readline())
                 assert not ready.exists()
                 if count:
                     assert greeting['kind'] == 'session'
@@ -141,8 +127,6 @@ time.sleep(20)""",
             finally:
                 if child.poll() is None:
                     child.terminate()
-    trial.pop('CLAUDE_KEYRING_STDIN')
-    assert 'fixture-secret' not in (runtime / 'desktop.log').read_text()
     # Force all listener creation attempts to fail. The desktop still maps
     # and accepts a session-specific close request.
     script.write_text(source.replace("candidate.bind(", "raise OSError(); candidate.bind("))

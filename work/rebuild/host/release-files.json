@@ -10,7 +10,6 @@
     "outputs/Download.ps1",
     "outputs/Forward-Port.cjs",
     "outputs/Import-to-WSL.ps1",
-    "outputs/Keyring.ps1",
     "outputs/Manage-Projects.ps1",
     "outputs/Native-Process.ps1",
     "outputs/Resume-Codex-Claude-Conversation.ps1",

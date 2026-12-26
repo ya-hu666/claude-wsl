@@ -3,10 +3,6 @@ set -euo pipefail
 export CLAUDE_TRIAL_BUS="$DBUS_SESSION_BUS_ADDRESS"
 export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 unset SESSION_MANAGER WAYLAND_DISPLAY
-if [[ ${CLAUDE_XFCE_TRIAL:-} == 1 && ${1:-} == --unlock ]]; then
-    /usr/bin/timeout 6 /usr/local/libexec/claude-unlock-keyring || echo 'Keyring auto-unlock unavailable.' >&2
-    exec </dev/null
-fi
 # Undo the short-lived f833bde UI only when its generated files still match.
 remove_legacy_input_ui() {
     local shortcut="$HOME/Desktop/trial-input.desktop" ids=/panels/panel-1/plugin-ids plugins

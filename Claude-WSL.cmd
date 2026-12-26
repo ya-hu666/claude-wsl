@@ -11,7 +11,6 @@ if /I "%command%"=="shell" goto shell
 if /I "%command%"=="offline" goto offline
 if /I "%command%"=="login" goto login
 if /I "%command%"=="browser" goto browser
-if /I "%command%"=="keyring" goto keyring
 if /I "%command%"=="desktop" goto desktop
 if /I "%command%"=="trial" goto trial
 if /I "%command%"=="files" goto files
@@ -54,9 +53,6 @@ call :launch_start Login
 goto finish
 :browser
 call :launch_start Browser
-goto finish
-:keyring
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0outputs\Keyring.ps1" -Configure
 goto finish
 :desktop
 call :launch_run /usr/local/bin/claude-desktop
@@ -149,7 +145,6 @@ echo   shell           Open the isolated shell
 echo   offline         Open the shell without network, for tasks that still run in tmux
 echo   code [PROJECT]  Start Claude Code, for example: code my-app --continue
 echo   login           Sign in to Claude
-echo   keyring         Remember or forget the default Linux keyring password
 echo   desktop         Open Claude Desktop
 echo   browser         Open Firefox
 echo   files           Open the file manager
