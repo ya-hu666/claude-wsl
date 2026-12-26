@@ -20,13 +20,18 @@ public static class TrialWindow {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool FlashWindow(IntPtr w, bool invert);
+    public static bool MatchesTitle(string title) {
+        const string warning = "[WARN:COPY MODE] ";
+        if (title.StartsWith(warning, StringComparison.Ordinal)) title = title.Substring(warning.Length);
+        return title.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal);
+    }
     public static bool Restore() {
         bool found = false;
         EnumWindows(delegate(IntPtr w, IntPtr unused) {
             var title = new StringBuilder(512);
             GetWindowText(w, title, title.Capacity);
             string name = title.ToString();
-            if (!name.StartsWith("Claude-WSL Desktop (Trial)", StringComparison.Ordinal) || IsHungAppWindow(w)) return true;
+            if (!MatchesTitle(name) || IsHungAppWindow(w)) return true;
             ShowWindowAsync(w, IsIconic(w) ? 9 : 5);
             // Move only windows that are completely off all current monitors.
             if (MonitorFromWindow(w, 0) == IntPtr.Zero) SetWindowPos(w, IntPtr.Zero, 32, 32, 0, 0, 0x4001);
@@ -78,6 +83,7 @@ function Enter-TrialMutex([int]$Timeout) {
     try { return $desktopMutex.WaitOne($Timeout) }
     catch [Threading.AbandonedMutexException] { return $true }
 }
+$failureTitle = '桌面启动失败'
 $desktopMutex = [Threading.Mutex]::new($false, 'Local\ClaudeWSL-TrialDesktop-Launcher')
 $desktopMutexOwned = $false
 $env:WSL_UTF8 = '1'
@@ -161,7 +167,8 @@ try {
     }
     if($stageExit -ne 0){
         $details=(Get-Content -LiteralPath $launchLog -Tail 12 -ErrorAction SilentlyContinue)-join [Environment]::NewLine
-        throw ('Desktop startup failed. Log: '+$launchLog+[Environment]::NewLine+$details)
+        if ($stageExit -eq 74) { $failureTitle = 'Xfce 桌面运行中意外退出' }
+        throw ($failureTitle+'。日志：'+$launchLog+[Environment]::NewLine+$details)
     }
 } catch {
     $failureMessage=$_.Exception.Message
@@ -170,8 +177,8 @@ try {
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show(
-            "桌面启动失败。详细错误已保存到：`n$launchLog`n`n$failureMessage",
-            'Claude-WSL 桌面启动失败',
+            "$failureTitle。详细错误已保存到：`n$launchLog`n`n$failureMessage",
+            "Claude-WSL $failureTitle",
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
     } catch {

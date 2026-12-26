@@ -123,6 +123,26 @@ subprocess.run(['xauth', '-f', str(authority), 'add', display, '.', secrets.toke
 server = None
 session = None
 bridge = None
+
+
+def desktop_failure(component, code, was_ready):
+    if code < 0:
+        number = -code
+        try:
+            name = signal.Signals(number).name
+        except ValueError:
+            name = 'unknown'
+        reason = f'signal {number} ({name})'
+    else:
+        reason = f'exit code {code}'
+    phase = 'after ready' if was_ready else 'before ready'
+    message = f'{component} exited unexpectedly {phase}: {reason}'
+    print(message, file=log, flush=True)
+    print(message, file=sys.stderr, flush=True)
+    # The Windows launcher reserves 73 for an existing session and 74 for interruption.
+    raise SystemExit(74 if was_ready else 1)
+
+
 def stop_group(process):
     if process is not None and process.poll() is None:
         try:
@@ -140,7 +160,7 @@ try:
     server = subprocess.Popen(['Xephyr', display, '-screen', '1440x900', '-resizeable', '-nolisten', 'tcp', '-auth', str(authority), '-title', 'Claude-WSL Desktop (Trial)'], stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
         if server.poll() is not None:
-            raise RuntimeError('Desktop display failed; see ' + str(runtime / 'desktop.log'))
+            desktop_failure('Xephyr', server.returncode, False)
         # WSLg owns the filesystem socket directory. Xephyr can still use
         # Linux abstract Unix sockets within the existing private netns.
         with socket.socket(socket.AF_UNIX) as probe:
@@ -172,7 +192,8 @@ try:
                 break
             except subprocess.TimeoutExpired:
                 failed = 'Xfce session' if session.poll() is not None else 'Clipboard bridge'
-                raise RuntimeError(f"{failed} exited unexpectedly; see {runtime / 'desktop.log'}") from None
+                code = session.returncode if failed == 'Xfce session' else bridge.returncode
+                desktop_failure(failed, code, started is None)
         if started is not None and time.monotonic() - started >= 8:
             with ready.open('x') as marker:
                 marker.write(token + '\n')
@@ -182,7 +203,7 @@ try:
             break
         time.sleep(0.2)
     if server.poll() not in (None, 0):
-        raise RuntimeError('Xephyr exited unexpectedly; see ' + str(runtime / 'desktop.log'))
+        desktop_failure('Xephyr', server.returncode, started is None)
 finally:
     stop_group(bridge)
     stop_group(session)
