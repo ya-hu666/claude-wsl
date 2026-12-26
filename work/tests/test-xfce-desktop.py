@@ -136,6 +136,33 @@ def conflicts(app, root):
     assert not app.conflict(app.DESKTOP)
 
 
+def claude_storage(root):
+    # Exercise the standalone and legacy desktop shell routes without starting
+    # an app, changing the input method or requiring a live network namespace.
+    for name, args in [('claude-desktop-isolated', ['claude://test']), ('claude-trial-app', ['claude'])]:
+        script = (LINUX / name).read_text().replace('/run/claude-workspace/netns-id', str(root / 'netns-id'))
+        script = script.replace('source /etc/claude-workspace/profile.sh', ':')
+        script = script.replace('/usr/local/bin/claude-input-method', ':')
+        script = script.replace('/usr/bin/python3 /usr/local/libexec/claude-local-desktop.py app-check',
+                                '(exit 20)')
+        script = script.replace('/usr/lib/claude-desktop/claude-desktop', '/usr/bin/printf "%s\\n"')
+        result = subprocess.check_output(['bash', '-c', script, name, *args], text=True,
+                                         env=dict(HOME=str(root), PATH='/usr/bin:/bin'))
+        argv = result.splitlines()
+        assert argv.count('--password-store=basic') == 1
+        assert '--proxy-server=http://127.0.0.1:3128' in argv
+        if name == 'claude-desktop-isolated':
+            assert argv[-1] == 'claude://test'
+
+    local = module('claude-local-desktop.py')
+    with patch.object(local, 'application_environment', return_value={}), patch.object(os, 'execve') as run:
+        for role in ('claude', 'codex'):
+            local.app_exec([role, role + '://test'])
+            argv = run.call_args.args[1]
+            assert ('--password-store=basic' in argv) == (role == 'claude')
+            assert argv[-1] == role + '://test'
+
+
 def routing(root):
     app = module('claude_trial_launch.py')
     app.STATE = root
@@ -150,7 +177,9 @@ def routing(root):
         assert os.environ['DISPLAY'] == ':99' and os.environ['DBUS_SESSION_BUS_ADDRESS'] == bus
         assert os.environ['XDG_RUNTIME_DIR'] == str(app.RUNTIME) and os.environ['GTK_IM_MODULE'] == 'fcitx'
         assert app.command(app.FILES, [str(root)])[1] == str(root)
-        assert app.command(app.DESKTOP, ['claude://test'])[-1] == 'claude://test'
+        claude = app.command(app.DESKTOP, ['claude://test'])
+        assert claude[-1] == 'claude://test' and claude.count('--password-store=basic') == 1
+        assert '--password-store=basic' not in app.command(app.BROWSER, [])
         assert app.command(app.BROWSER, ['about:blank'])[-1] == 'about:blank'
         opened = []
         def start(command):
@@ -328,6 +357,7 @@ def test(root):
     (root / 'netns-id').write_text(os.readlink('/proc/self/ns/net'))
     installation(root)
     icons(root)
+    claude_storage(root)
     routing(root)
     clipboard()
     print('Xfce GTK, routing and clipboard checks passed')

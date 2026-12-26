@@ -28,6 +28,6 @@ export ELECTRON_OZONE_PLATFORM_HINT=x11
 unset WAYLAND_DISPLAY
 /usr/local/bin/claude-input-method
 exec /usr/lib/claude-desktop/claude-desktop \
-    --ozone-platform=x11 --proxy-server=http://127.0.0.1:3128 \
+    --password-store=basic --ozone-platform=x11 --proxy-server=http://127.0.0.1:3128 \
     '--proxy-bypass-list=localhost;127.0.0.1;[::1]' "$@"
 

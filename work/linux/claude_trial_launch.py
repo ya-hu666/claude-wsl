@@ -103,7 +103,7 @@ def command(app, args):
     if app == DESKTOP:
         if any(not value.startswith(('claude://', 'file://', '/')) for value in args):
             raise SystemExit('Only local files and Claude application links are accepted.')
-        return [CLAUDE, '--ozone-platform=x11', '--proxy-server=http://127.0.0.1:3128',
+        return [CLAUDE, '--password-store=basic', '--ozone-platform=x11', '--proxy-server=http://127.0.0.1:3128',
                 '--proxy-bypass-list=localhost;127.0.0.1;[::1]', *args]
     if app == FILES:
         if not args:

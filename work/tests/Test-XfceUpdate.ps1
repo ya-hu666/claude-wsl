@@ -14,6 +14,9 @@ try {
     $start = $launcher.IndexOf('function Initialize-TrialWindow')
     . ([scriptblock]::Create($launcher.Substring($start, $launcher.IndexOf('function Get-TrialToken') - $start)))
     Initialize-TrialWindow
+    if ($launcher.Contains('SetWindowPos(') -or $launcher.Contains('MoveWindow(')) {
+        throw 'Do not move the WSLg surface independently of the Linux window.'
+    }
     $title = 'Claude-WSL Desktop (Trial)'
     if (![TrialWindow]::Matches('msrdc', $title) -or [TrialWindow]::Matches('notepad', $title)) { throw 'Host identity' }
     if ([TrialWindow]::SizeFor(914,1463) -ne '874x900' -or [TrialWindow]::SizeFor(2560,1440) -ne '1440x900') { throw 'Sizing' }

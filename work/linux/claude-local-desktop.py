@@ -376,7 +376,8 @@ def app_exec(arguments):
     env.update(GALLIUM_DRIVER='d3d12',GDK_BACKEND='x11',XDG_CURRENT_DESKTOP='XFCE',XDG_SESSION_TYPE='x11',ELECTRON_OZONE_PLATFORM_HINT='x11')
     env.pop('WAYLAND_DISPLAY',None);env.pop('SESSION_MANAGER',None)
     executable='/usr/lib/claude-desktop/claude-desktop' if role=='claude' else '/usr/bin/chatgpt'
-    os.execve(executable,[executable,'--ozone-platform=x11','--proxy-server=http://127.0.0.1:3128','--proxy-bypass-list=localhost;127.0.0.1;[::1]',*extra],env)
+    storage = ['--password-store=basic'] if role == 'claude' else []
+    os.execve(executable,[executable,*storage,'--ozone-platform=x11','--proxy-server=http://127.0.0.1:3128','--proxy-bypass-list=localhost;127.0.0.1;[::1]',*extra],env)
 
 def root_log(name):
     if name not in ('relay-worker.log','rdp-worker.log','watchdog.log'):fail('Unexpected worker log name')
