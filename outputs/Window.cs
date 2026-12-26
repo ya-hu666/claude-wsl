@@ -62,7 +62,8 @@ namespace ClaudeWsl
             this.root = root; this.url = url; this.dark = dark;
             data = Path.Combine(Path.GetTempPath(), "claude-wsl-window-" + Process.GetCurrentProcess().Id);
             float scale;
-            using (var g = CreateGraphics()) scale = g.DpiX / 96;
+            // Not of this window, which would create it before its size is known.
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96;
             var area = Screen.PrimaryScreen.WorkingArea;
             Text = Name_ + "（正在打开）";
             Font = new Font("Microsoft YaHei UI", 10);
@@ -108,7 +109,8 @@ namespace ClaudeWsl
         }
         void ToFront()
         {
-            if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9);
+            // Windows hides the first window of a process that was started hidden, so it is shown again.
+            ShowWindow(Handle, WindowState == FormWindowState.Minimized ? 9 : 5);
             // Windows may refuse the focus, but not the place above the other windows.
             TopMost = true; TopMost = false;
             SetForegroundWindow(Handle);
