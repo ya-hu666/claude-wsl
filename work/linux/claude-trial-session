@@ -3,37 +3,25 @@ set -euo pipefail
 export CLAUDE_TRIAL_BUS="$DBUS_SESSION_BUS_ADDRESS"
 export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 unset SESSION_MANAGER WAYLAND_DISPLAY
-# Only extend our stock panel. Keep customized layouts and existing trays intact.
-add_input_tray() {
-    local ids=/panels/panel-1/plugin-ids plugins
-    plugins=$(xfconf-query -c xfce4-panel -p "$ids" | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/ {print $1}') || return 1
-    [[ "$plugins" == $'1\n2\n3\n4' ]] || return 0
-    local id=1 expected
-    for expected in applicationsmenu tasklist separator clock; do
-        [[ $(xfconf-query -c xfce4-panel -p "/plugins/plugin-$id") == "$expected" ]] || return 0
-        id=$((id+1))
-    done
-    if xfconf-query -c xfce4-panel -p /plugins/plugin-5 >/dev/null 2>&1; then
-        [[ $(xfconf-query -c xfce4-panel -p /plugins/plugin-5) == systray ]] || return 0
-    else
-        xfconf-query -c xfce4-panel -p /plugins/plugin-5 -n -t string -s systray || return 1
+# Undo the short-lived f833bde UI only when its generated files still match.
+remove_legacy_input_ui() {
+    local shortcut="$HOME/Desktop/trial-input.desktop" ids=/panels/panel-1/plugin-ids plugins
+    [[ -f "$shortcut" && ! -L "$shortcut" ]] || return 0
+    [[ $(sha256sum <"$shortcut") == 5bbfa62f88fa95617714198ec1b1be58f2946bc00eaf5f3648936555f143bb32* ]] || return 0
+    plugins=$(xfconf-query -c xfce4-panel -p "$ids" 2>/dev/null | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/ {print $1}') || plugins=''
+    if [[ "$plugins" == $'1\n2\n3\n5\n4' ]]; then
+        local id=1 expected
+        for expected in applicationsmenu tasklist separator clock systray; do
+            [[ $(xfconf-query -c xfce4-panel -p "/plugins/plugin-$id") == "$expected" ]] || break
+            id=$((id+1))
+        done
+        if [[ $id == 6 ]]; then
+            xfconf-query -c xfce4-panel -p "$ids" -a -t int -s 1 -t int -s 2 -t int -s 3 -t int -s 4 || return 1
+        fi
     fi
-    xfconf-query -c xfce4-panel -p "$ids" -a -t int -s 1 -t int -s 2 -t int -s 3 -t int -s 5 -t int -s 4
+    rm -- "$shortcut"
 }
-add_input_tray || echo 'Input tray unavailable. Ctrl+Space still works with Fcitx.' >&2
-shortcut="$HOME/Desktop/trial-input.desktop"
-if [[ -d "$HOME/Desktop" && ! -e "$shortcut" ]]; then
-    (set -C; umask 077; cat >"$shortcut" <<'EOF' && chmod 700 "$shortcut"
-[Desktop Entry]
-Type=Application
-Name=中英文输入设置
-Comment=在输入框按 Ctrl+空格 切换英文与中文拼音
-Icon=input-keyboard
-Exec=/usr/local/bin/claude-trial-app input-settings
-Terminal=false
-EOF
-    ) || echo 'Could not create input settings shortcut.' >&2
-fi
+remove_legacy_input_ui || echo 'Skipped legacy input UI cleanup.' >&2
 /usr/local/libexec/claude-trial-geometry-sync >>"$XDG_RUNTIME_DIR/geometry-sync.log" 2>&1 &
 xfsettingsd --no-daemon &
 xfwm4 --compositor=off &

@@ -7,24 +7,32 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import time
 
 os.umask(0o077)
 state = Path('/run/claude-workspace')
 if os.geteuid() == 0 or os.readlink('/proc/self/ns/net') != (state / 'netns-id').read_text().strip():
     raise SystemExit('Open this desktop with Claude-WSL.cmd trial')
-desktop_mode_lock = (state / 'input-method/desktop-mode.lock').open('a')
-try:
-    fcntl.flock(desktop_mode_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    raise SystemExit('The remote desktop is running. Stop it before opening Trial Desktop.')
+# Take the specific lock first. All desktop modes also need the shared lock.
 runtime = state / 'input-method/trial-desktop'
 runtime.mkdir(mode=0o700, exist_ok=True)
 lock = (runtime / 'session.lock').open('a')
 try:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
-    raise SystemExit('The trial desktop is already open.')
+    print('Xfce is already running.', file=sys.stderr)
+    raise SystemExit(73)
+desktop_mode_lock = (state / 'input-method/desktop-mode.lock').open('a')
+try:
+    fcntl.flock(desktop_mode_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit('Another desktop mode is active. Save and close it before opening Xfce.')
+ready = runtime / 'ready'
+ready.unlink(missing_ok=True)
+# A delayed Windows confirmation must never close a replacement session.
+token = secrets.token_hex(16)
+close_request = runtime / ('close-' + token)
 home = Path.home()
 desktop = home / 'Desktop'
 desktop.mkdir(mode=0o700, exist_ok=True)
@@ -155,14 +163,32 @@ try:
     else:
         print('Clipboard sharing requires the Windows trial-desktop launcher.', file=log, flush=True)
     session = subprocess.Popen(['dbus-run-session', '--', '/usr/local/libexec/claude-trial-session'], env=env, stdout=log, stderr=log, start_new_session=True)
+    started = time.monotonic()
     while server.poll() is None:
-        if bridge is not None and bridge.poll() is not None:
-            print('Clipboard pipe disconnected; closing desktop session.', file=log, flush=True)
+        if session.poll() is not None or (bridge and bridge.poll() is not None):
+            # Clients may see the X socket close just before Xephyr exits.
+            try:
+                server.wait(timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                failed = 'Xfce session' if session.poll() is not None else 'Clipboard bridge'
+                raise RuntimeError(f"{failed} exited unexpectedly; see {runtime / 'desktop.log'}") from None
+        if started is not None and time.monotonic() - started >= 8:
+            with ready.open('x') as marker:
+                marker.write(token + '\n')
+            started = None
+        if close_request.is_dir():
+            print('User requested Xfce restart.', file=log, flush=True)
             break
         time.sleep(0.2)
+    if server.poll() not in (None, 0):
+        raise RuntimeError('Xephyr exited unexpectedly; see ' + str(runtime / 'desktop.log'))
 finally:
     stop_group(bridge)
     stop_group(session)
     stop_group(server)
+    ready.unlink(missing_ok=True)
+    if close_request.is_dir():
+        close_request.rmdir()
     log.close()
 

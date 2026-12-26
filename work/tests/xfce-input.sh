@@ -10,13 +10,13 @@ mkdir "$HOME/Desktop"
 xfconf-query() {
     case "$4" in
         /panels/panel-1/plugin-ids)
-            if [[ $# == 4 ]]; then printf 'Value is an array with 4 items:\n\n1\n2\n3\n4\n'
+            if [[ $# == 4 ]]; then printf 'Value is an array with 5 items:\n\n1\n2\n3\n5\n4\n'
             else echo "$*" >>"$tmp/panel"; fi ;;
         /plugins/plugin-1) echo applicationsmenu ;;
         /plugins/plugin-2) echo "${task:-tasklist}" ;;
         /plugins/plugin-3) echo separator ;;
         /plugins/plugin-4) echo clock ;;
-        /plugins/plugin-5) [[ $# -gt 4 ]] || echo systray ;;
+        /plugins/plugin-5) echo systray ;;
         *) return 1 ;;
     esac
 }
@@ -24,11 +24,29 @@ start_input() { source <(sed '/^\/usr\/local\/libexec\/claude-trial-geometry-syn
 start_input
 [[ $GTK_IM_MODULE == fcitx && $QT_IM_MODULE == fcitx && $XMODIFIERS == @im=fcitx ]]
 [[ $CLAUDE_TRIAL_BUS == unix:path=/mock/xfce ]]
-grep -q 'input-settings' "$HOME/Desktop/trial-input.desktop"
-grep -q 'int -s 5 -t int -s 4' "$tmp/panel"
-echo custom >"$HOME/Desktop/trial-input.desktop"
-task=systray
+shortcut=$HOME/Desktop/trial-input.desktop
+[[ ! -e $shortcut && ! -e $tmp/panel ]]
+legacy() {
+    cat >"$shortcut" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=中英文输入设置
+Comment=在输入框按 Ctrl+空格 切换英文与中文拼音
+Icon=input-keyboard
+Exec=/usr/local/bin/claude-trial-app input-settings
+Terminal=false
+EOF
+}
+legacy
 start_input
-[[ $(cat "$HOME/Desktop/trial-input.desktop") == custom ]]
+[[ ! -e $shortcut ]]
+grep -q 'int -s 3 -t int -s 4' "$tmp/panel"
+legacy
+task=custom
+start_input
+[[ ! -e $shortcut ]]
+echo custom >"$shortcut"
+start_input
+[[ $(cat "$shortcut") == custom ]]
 [[ $(wc -l <"$tmp/panel") == 1 ]]
 echo 'Xfce input checks passed'

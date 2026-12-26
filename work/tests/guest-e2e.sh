@@ -29,7 +29,7 @@ if [[ "$part" != inside ]]; then
     ! dpkg -s xrdp >/dev/null 2>&1
 
     if [[ "$part" != guard ]]; then
-        (cd "$src" && bash work/tests/xfce-input.sh)
+        (cd "$src" && bash work/tests/xfce-input.sh && python3 work/tests/test-xfce-session.py)
         echo '== add components, keep user edits'
         echo '# mine' >>/home/claude/.bashrc
         cat "$work/resolv.conf" >/etc/resolv.conf  # Outside the workspace only for this test.
