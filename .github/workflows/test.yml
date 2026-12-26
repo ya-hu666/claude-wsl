@@ -99,6 +99,11 @@ jobs:
       - name: Window of the control panel
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File work\tests\Test-Window.ps1 -Screenshot "%RUNNER_TEMP%\window.png"
+      - name: TEMPORARY screenshots in the log
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem $env:RUNNER_TEMP -Filter 'window*.png') { "PNG $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -split '(.{3000})' | Where-Object { $_ }; 'END' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

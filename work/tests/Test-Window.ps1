@@ -27,15 +27,15 @@ function Save-Screen([string]$Name) {
 }
 # The title is complete once the page is shown.
 $shown = { @(Get-Windows | Where-Object { $_.MainWindowTitle -eq 'Claude-WSL' }).Count -eq 1 }
-function Close-Window { $null = (Get-Windows)[0].CloseMainWindow() }
+function Close-Window { $null = @(Get-Windows)[0].CloseMainWindow() }
 
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $start = Start-Process -FilePath (Join-Path $root 'Claude-WSL.cmd') -PassThru
 Confirm-That (Wait-Until $shown) "the window shows the page after $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) s"
-$window = (Get-Windows)[0]
+$window = @(Get-Windows)[0]
 Confirm-That ([Test.Native]::IsWindowVisible($window.MainWindowHandle)) 'it is visible'
 Confirm-That (Wait-Until { $start.HasExited } 10) 'the console is closed'
-Confirm-That ((Get-Servers).Count -eq 1) 'one panel runs'
+Confirm-That (@(Get-Servers).Count -eq 1) 'one panel runs'
 Start-Sleep -Seconds 8  # The checks of this computer appear.
 Save-Screen 'open'
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'panel'), (Join-Path $root 'outputs') -Recurse -File) { [IO.File]::Open($file.FullName, 'Open', 'ReadWrite', 'None').Dispose() }
@@ -43,12 +43,12 @@ Write-Host 'ok   an update can replace every file while the window is open'
 
 Start-Process -FilePath (Join-Path $root 'Claude-WSL.cmd') -Wait
 Start-Sleep -Seconds 6
-Confirm-That ((Get-Windows).Count -eq 1 -and (Get-Windows)[0].Id -eq $window.Id -and (Get-Servers).Count -eq 1) 'a second start uses the same window'
+Confirm-That (@(Get-Windows).Count -eq 1 -and @(Get-Windows)[0].Id -eq $window.Id -and @(Get-Servers).Count -eq 1) 'a second start uses the same window'
 
 $data = Join-Path ([IO.Path]::GetTempPath()) "claude-wsl-window-$($window.Id)"
 Confirm-That (Test-Path -LiteralPath $data) 'its data is in the temporary folder'
 Close-Window
-Confirm-That (Wait-Until { !(Get-Windows).Count -and !(Get-Servers).Count -and $window.HasExited } 20) 'closing it ends the panel'
+Confirm-That (Wait-Until { !@(Get-Windows).Count -and !@(Get-Servers).Count -and $window.HasExited } 20) 'closing it ends the panel'
 Confirm-That (!(Test-Path -LiteralPath $data)) 'and removes its data'
 
 # What a version without a window does after it replaced its files.
@@ -65,9 +65,9 @@ $libraries = Join-Path $root 'panel/webview2'
 Rename-Item -LiteralPath $libraries -NewName 'webview2-away'
 try {
     & (Join-Path $root 'Claude-WSL.cmd') | Out-Null
-    Confirm-That (Wait-Until { (Get-Servers).Count -eq 1 } 30) 'without WebView2 the panel opens in the browser'
+    Confirm-That (Wait-Until { @(Get-Servers).Count -eq 1 } 30) 'without WebView2 the panel opens in the browser'
     Start-Sleep -Seconds 3
-    Confirm-That ((Get-Servers).Count -eq 1 -and !(Get-Windows).Count) 'and stays there'
+    Confirm-That (@(Get-Servers).Count -eq 1 -and !@(Get-Windows).Count) 'and stays there'
 } finally {
     Rename-Item -LiteralPath "$libraries-away" -NewName 'webview2'
     Get-Servers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
