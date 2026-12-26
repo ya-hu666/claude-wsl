@@ -1,7 +1,7 @@
 ﻿# Compare this copy with the published version, or replace its files with that version.
 # Settings, passwords and downloads live in runtime/ under names that no archive contains.
 param([Parameter(Mandatory)][ValidateSet('Check','Apply')][string]$Action, [string]$Sha,
-    [string]$Repository = 'ya-hu666/claude-wsl', [string]$Root)
+    [string]$Repository = 'Claude-WSL2/claude-wsl', [string]$Root)
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell does not know $PSScriptRoot yet while it reads the parameters.
 if (!$Root) { $Root = Split-Path -Parent $PSScriptRoot }
