@@ -3,10 +3,17 @@ param([string]$Peer)
 $ErrorActionPreference = 'Stop'
 if ($Peer) {
     $base = $env:XFCE_PIPE_FIXTURE
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    trap {
+        [IO.File]::AppendAllText((Join-Path $base 'peer-error'), "Fixture $Peer line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)`n")
+        exit 1
+    }
     $id = '0123456789abcdef0123456789abcdef'
     function Wait-ForMarker([string]$Name) {
-        for ($i = 0; $i -lt 200; $i++) {
+        for ($i = 0; $i -lt 1200; $i++) {
             if (Test-Path -LiteralPath (Join-Path $base $Name)) { return }
+            if (Test-Path -LiteralPath (Join-Path $base 'peer-error')) { throw "Child failed before $Name" }
             Start-Sleep -Milliseconds 50
         }
         throw "Timeout waiting for $Name"
@@ -33,7 +40,7 @@ if ($Peer) {
     $attempt = @(Get-ChildItem -LiteralPath $base -Filter 'attempt-*').Count
     [IO.File]::WriteAllText((Join-Path $base "attempt-$attempt"), $Peer)
     [Console]::WriteLine('{"kind":"ready"}')
-    $first = [Console]::ReadLine() | ConvertFrom-Json
+    $first = ([Console]::ReadLine()).TrimStart([char]0xfeff) | ConvertFrom-Json
     if ($first.revision -ne 1) { throw 'Missing first message' }
     if ($Peer -eq 'legacy' -or $Peer -eq 'remote') {
         if ($first.kind -ne 'text') { throw 'Expected initial text' }
@@ -133,6 +140,12 @@ public static class TestClipboard
         if ([Fixture.TestBridge]::Run($case, $log) -ne 0) { throw "Handshake failure: $case" }
     }
     Write-Output 'Windows clipboard pipe checks passed.'
+} catch {
+    foreach ($item in 'bridge.log','peer-error') {
+        $path = Join-Path $fixture $item
+        if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path | Write-Host }
+    }
+    throw
 } finally {
     Remove-Item Env:XFCE_PIPE_FIXTURE,Env:XFCE_PIPE_SCRIPT,Env:XFCE_NOTICE_SUFFIX -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $fixture -File | Remove-Item -Force
