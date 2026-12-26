@@ -95,9 +95,18 @@ try:
                 git(repository, 'update-index', '--cacheinfo', f'{entry[0]},{entry[1]},{name}')
     tops = sorted(path.name for path in staging.iterdir())
     if mode == 'project':
+        pointer = staging / project / '.git'
+        linked = False
+        if pointer.is_file():
+            with pointer.open('rb') as file:
+                linked = file.read(8) == b'gitdir: '
+            if linked:
+                pointer.unlink()
         os.rename(staging / project, root / project)
         staging.rmdir()
         print('P', root / project)
+        if linked:
+            print('N', '项目的 .git 指向外部仓库，只导入了工作区文件，Git 历史和分支不可用。请先导入主仓库，再在 WSL 内用 git worktree add 创建工作树。')
     else:
         os.rename(staging, root / batch)
         for name in tops:

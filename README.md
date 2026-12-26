@@ -89,6 +89,10 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 | 安装系统软件包 | `.\Claude-WSL maintenance`，再运行 `apt-get install maven` |
 | 清理以前导入的文件 | `.\Claude-WSL clean-imports` |
 
+**导入 Git 工作树**时，如果项目根目录的 `.git` 文件指向外部仓库，导入只保留工作区文件，会跳过这个指针并提示。需要分支和历史时，先导入主仓库，再在 WSL 内用 `git worktree add` 创建工作树。未提交的改动需要另行复制。
+
+`clean-imports` 只清理已经完成的导入批次。导出时如果无法读取项目中的目录，`export` 会报告路径并取消生成 ZIP。
+
 **关掉窗口后让任务继续**：运行 `.\Claude-WSL shell`，用 `tmux new -s my-app` 开一个会话，在里面运行 `claude`。关掉窗口后，再打开 `shell` 运行 `tmux attach -t my-app` 就能接回来。“全部停止”和重启电脑仍会结束任务。
 
 **网络规则**：里面只有回环网卡，所有流量都走 `http://127.0.0.1:3128`。git、SSH、npm、Maven、Gradle 和 Node 的 `fetch` 已经设置好，不认代理的程序会提示“Network is unreachable”。开发服务在外面打不开也是隔离的结果，请用上面的 `forward`。

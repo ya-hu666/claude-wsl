@@ -15,8 +15,11 @@ if name in ('', '.', '..') or '/' in name or (root / name).is_symlink() or not (
     raise SystemExit('没有找到项目：' + name)
 generated = {'node_modules', '.venv', 'venv', '__pycache__', '.gradle', '.next', '.nuxt', '.turbo', '.pytest_cache'}
 omitted, links = [], []
+def scan_error(error):
+    raise SystemExit(f'无法读取目录 {error.filename}：{error.strerror}')
+
 with zipfile.ZipFile(sys.stdout.buffer, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as archive:
-    for folder, folders, files in os.walk(root / name):
+    for folder, folders, files in os.walk(root / name, onerror=scan_error):
         here = Path(folder)
         for entry in list(folders):
             path = here / entry
@@ -37,11 +40,14 @@ for title, paths in (('没有导出可重新生成的目录', omitted), ('没有
 '@
 # Lists all batches, or deletes the ones that are named.
 $imports = @'
-import shutil, sys
+import re, shutil, sys
 from pathlib import Path
 root = Path.home() / 'Downloads/Imports'
 chosen = sys.argv[1:]
 for batch in sorted(root.iterdir()) if root.is_dir() else []:
+    # Only published batches, never a receiver's .<batch>.partial or unrelated folders.
+    if not re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]+', batch.name):
+        continue
     if batch.is_symlink() or not batch.is_dir():
         continue
     if chosen:

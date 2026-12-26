@@ -1,5 +1,5 @@
 """python3 work/tests/test-import.py: the Linux halves of importing and exporting, without WSL."""
-import base64, io, os, re, subprocess, sys, tempfile, zipfile
+import base64, io, os, re, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 
 outputs = Path(__file__).resolve().parents[2] / 'outputs'
@@ -56,6 +56,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert r.returncode and '同名项目' in r.stderr.decode()
     print('ok   a Windows repository runs its scripts and shows no changes')
 
+    linked = {'task/.git': b'gitdir: C:/repo/.git/worktrees/task\n', 'task/edit': b'new'}
+    r = python(receive, home, '20260101-000005-abcd', 'project', b64('task'), data=stream(linked))
+    task = home / 'projects/task'
+    assert r.returncode == 0 and 'N ' in r.stdout.decode() and 'git worktree add' in r.stdout.decode()
+    assert not (task / '.git').exists() and (task / 'edit').read_bytes() == b'new'
+    print('ok   linked worktree imports files with a warning')
+
     r = python(receive, home, '20260101-000002-abcd', 'files', b64('x'), data=stream({'a b.sh': b'#!/bin/sh\r\n', 'z.txt': b'x\r\n'}))
     batch = home / 'Downloads/Imports/20260101-000002-abcd'
     assert r.stdout.decode().splitlines() == [f'P {batch}/a b.sh', f'P {batch}/z.txt']
@@ -78,7 +85,38 @@ with tempfile.TemporaryDirectory() as temp:
         assert python(send, home, b64(bad)).returncode
     print('ok   export')
 
+    if os.geteuid() != 0:
+        private = project / 'private'
+        private.mkdir()
+        (private / 'important').write_bytes(b'data')
+        private.chmod(0)
+        try:
+            r = python(send, home, b64(project.name))
+            assert r.returncode and str(private) in r.stderr.decode(), r.stderr
+        finally:
+            private.chmod(0o700)
+        print('ok   unreadable directory fails export')
+
     assert python(imports, home).stdout.decode().startswith(batch.name + '\t0.0 MB\ta b.sh')
-    python(imports, home, batch.name)
+    active = '20260101-000006-abcd1234'
+    staging = batch.parent / f'.{active}.partial'
+    other = batch.parent / 'personal'
+    other.mkdir()
+    with subprocess.Popen([sys.executable, '-I', '-c', receive, active, 'folder', b64('assets')],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**os.environ, 'HOME': str(home)}) as proc:
+        proc.stdin.write(stream({'assets/one': b'first'})[:-2])
+        proc.stdin.flush()
+        for _ in range(500):
+            if (staging / 'assets/one').exists():
+                break
+            time.sleep(0.01)
+        assert (staging / 'assets/one').exists()
+        listed = python(imports, home).stdout.decode().splitlines()
+        assert [line.split('\t')[0] for line in listed] == [batch.name]
+        assert python(imports, home, batch.name, staging.name, other.name).returncode == 0
+        proc.communicate(stream({'assets/two': b'second'}), timeout=10)
+        assert proc.returncode == 0
+    assets = batch.parent / active / 'assets'
+    assert other.exists() and (assets / 'one').read_bytes() == b'first' and (assets / 'two').read_bytes() == b'second'
     assert not batch.exists() and project.exists()
     print('ok   clean up')
