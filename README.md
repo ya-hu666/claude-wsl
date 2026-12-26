@@ -35,23 +35,73 @@ Claude Code / 浏览器 → 只有回环的网络空间 → 出口守卫 → 订
 1. 点“**更新程序**”。界面会下载新版、替换程序文件并自动刷新。代理设置会保留，正在运行的 Claude 不受影响。
 2. 界面提示时，再点“**更新 Linux 环境**”。这一步会关闭 Claude-WSL 里正在运行的程序，请先保存工作。
 
+更新程序会在替换文件前检查新版的桌面、剪贴板和安装清单。如果提示不兼容，当前文件会保留。请记录提示中的目标版本和文件名，等待兼容版本发布后再试，无需重装 WSL。
+
 从浏览器版本更新后，新窗口会自动打开，原来的网页可以关掉。
 
 旧版没有这个按钮的，下载上面的压缩包，解压并**覆盖**原来的文件夹，双击 `Claude-WSL.cmd` 后点“更新”。解压到了新文件夹也没关系：打开新版，点“**沿用旧版设置**”，确认正常后再点“**卸载旧版**”。以后就能在界面里更新。
 
 Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用和系统补丁**”更新，结束后可以在“查看详细记录”里看到新旧版本。Claude Code 会自己更新。
 
-想彻底重来，就点“删除并重新安装”。它会先备份项目、Claude 登录状态、Git 和 SSH 设置，装好后自动恢复，其他文件会丢失。它还会关闭所有 WSL 程序，包括 Docker Desktop。备份在 `%LOCALAPPDATA%\Claude-WSL-Backup`，里面有登录信息，确认没问题后请自行删除。
+想彻底重来，就点“删除并重新安装”。它会先备份项目、`~/ClipboardFiles`、Claude 登录状态、Git 和 SSH 设置，装好后自动恢复，其他文件会丢失。它还会关闭所有 WSL 程序，包括 Docker Desktop。备份在 `%LOCALAPPDATA%\Claude-WSL-Backup`，里面有登录信息，确认没问题后请自行删除。
 
 安装中途失败或被关掉时，重新打开界面，点“**继续安装**”就会接着装。中断的安装里还没有个人文件，也可以直接“删除并重新安装”。
 
 用 Git 克隆的，运行 `git pull` 后同样双击打开。
 
+## Xfce 桌面和图标
+
+在控制面板点“**Xfce 桌面**”后按需打开应用。要查看下载目录，点“文件与下载”。再次点“Xfce 桌面”会优先找回已有窗口。
+
+新窗口按控制面板所在屏幕的可用区域调整，默认最大为 1440×900。已有窗口会保留原布局。如果拔掉显示器后窗口只剩一条边，再点一次“Xfce 桌面”可尝试移回可用区域。只有确认重启才会关闭失联的会话，请先保存工作。
+
+控制面板会检查 Windows 桥接、运行中 Linux 的桌面文件和当前会话。提示文件不一致时，请确认使用的是预期的程序目录，保存工作后再更新 Linux 环境。若只是旧会话，先保存并重新打开桌面。发行版停止时不会为这项检查启动它。
+
+首次安装桌面组件时提供“文件与下载”“终端与 Code”、Firefox 和 Claude 四个快捷方式。删除后，重开桌面或更新 Linux 环境都不会自动补回。用 Xfce 应用菜单或应用查找器打开“**恢复默认桌面图标**”，勾选缺失项或点“全选”，再点“恢复所选”。已有文件和自定义快捷方式会保留。
+
 ## Xfce 中英文输入
+
+如果中文在高分屏上偏小，打开 Xfce 应用查找器，运行 `xfce4-appearance-settings`，在字体设置中调整 DPI。可尝试 96、120 或 144。切换显示器时程序会保留你的字体和面板设置。
 
 在桌面内点一下输入框，按 **Ctrl + 空格** 在英文和中文拼音之间切换。试着输入 `nihao`，按空格选中“你好”。如果 Windows 拦截了快捷键，可试 **Ctrl + Shift + 空格**。默认按输入框分别记忆状态。
 
-若 Claude 或 Firefox 已在桌面外运行，请保存工作并完全退出该应用，再从 Xfce 内打开。
+从桌面图标、应用菜单或终端打开文件和链接时，窗口会沿用当前桌面的输入环境。如果提示 Claude 或 Firefox 已在桌面外运行，请保存工作，完全退出控制面板单独打开的 Linux 版应用，再点“重试”。点“取消”可保留原窗口。
+
+## Xfce 剪贴板
+
+Windows 与 Xfce 可以双向复制文字和图片。单次复制失败时可重新复制。如果只有剪贴板连接中断，桌面会保留，程序会自动尝试重连。重连后从**下一次复制**开始同步，断线期间的内容需要重新复制。若提示同步已暂停，请保存工作后关闭并重开 Xfce。
+
+自动重连需要 Windows 程序和 Linux 环境都更新到支持此功能的版本。请先保存工作再更新 Linux 环境，更新会关闭当前桌面。
+
+直接在支持图片的应用中粘贴截图可得到图片。用控制面板的“粘贴截图或文件”会把文件保存到 `~/Downloads/Imports` 并尝试复制 Linux 路径。如果剪贴板被占用，导入窗口中仍会显示已保存的路径。
+
+## 从 Xfce 复制文件到 Windows（试用）
+
+先更新 Windows 程序和 Linux 环境，重新打开 Xfce 桌面。在桌面或桌面内的 Thunar 文件管理器中选中文件、文件夹或两者的组合，按 **Ctrl+C**。切到 Windows 资源管理器，打开目标文件夹，按 **Ctrl+V**。
+
+- 剪贴板只保存文件路径。粘贴时，资源管理器通过 WSL 共享路径读取内容。完成前请保持 Claude-WSL 运行，不要改名、移动或删除原件。
+- **粘贴到 Windows 时只复制**，即使在 Xfce 按了 Ctrl+X 也会保留 Linux 原件。在 Xfce 内粘贴仍按原来的复制或剪切操作执行。
+- 每次最多选 4096 项，须位于 Linux 主目录（/home/claude）内。请避开符号链接、网络位置和 Windows 不支持的文件名。若所选项目无法同步，Windows 剪贴板可能仍是上一次的内容。文件夹内的同名冲突、长路径或读取失败由资源管理器提示。
+- 启动前在 Windows 设置 `CLAUDE_NO_FILE_PASTE=1` 可停用双向文件粘贴，文字和图片仍可同步。
+
+## 从 Windows 粘贴文件到 Linux（试用）
+
+先更新 Windows 程序和 Linux 环境，再从启动器打开窗口。在资源管理器选中本地文件、文件夹或两者的组合，按 **Ctrl+C**，切到目标位置再粘贴。只复制到剪贴板不会传输文件。
+
+| 目标 | 快捷键 | 结果 |
+| --- | --- | --- |
+| Xfce 桌面空白处 | Ctrl+V | 放到 `~/Desktop` |
+| Thunar 文件管理器 | Ctrl+V | 放到当前标签页的实际目录。会短暂选中地址栏，改变 Linux 的鼠标中键选区。仅支持主目录内可验证的本地目录 |
+| 项目启动的 Bash、Claude Code 交互提示符 | Ctrl+Shift+V，独立终端也可用 Ctrl+V | 在光标处插入 Linux 路径，不发送回车 |
+| 支持粘贴文件列表的图形应用 | Ctrl+V | 提供 Linux 文件列表。是否添加附件、接受文件夹或完成上传，请在应用内核对 |
+
+备用键为 **Ctrl+Alt+V**。快捷键只在检测到文件列表并匹配前台窗口时尝试注册，若与系统或应用冲突可能无效。传输期间请保持焦点，较大任务可单击托盘图标取消。取消或失败时可能已有部分文件保存，重试前请检查目标目录。同名文件会保留两份，如 `报告 (2).pdf`。
+
+- 终端和附件的复制文件存放在 `~/Downloads/Imports/<批次>/`，清理导入记录会删除这些文件。剪切到这两类位置会保存到 `~/ClipboardFiles/<批次>/`，纳入个人文件备份。桌面及自行选择的目录按原备份范围处理，重装前请另存未备份的文件。
+- **Ctrl+X 会移动文件**。如需始终保留 Windows 原件，请用 Ctrl+C，或在启动前设置 `CLAUDE_FILE_PASTE_MOVE=0`。整批落盘、读回校验、交付和来源复查通过后，由资源管理器处理原件。应用请求文件列表不代表上传成功。结果不明时核对两端，程序不会重放删除。
+- 不支持网络路径、链接、未下载的占位文件。加密文件和带附加数据流的文件请使用复制。输入状态、窗口标题或会话无法确认时，请使用面板“粘贴截图或文件”或 `Claude-WSL.cmd paste`。旧导入命令保持原有行为。
+- 交互终端使用独立的 tmux 会话，标题和滚动行为可能变化。带参数的命令、第三方终端、自定义提示符或无法识别的输入界面可能无法使用快捷键。启动前在 Windows 设置 `CLAUDE_NO_FILE_PASTE=1` 可停用新增监听和独立终端包装。
+- 在 Windows 11 26300、WSL 3.0.5 上用临时样本验证过资源管理器到 Xephyr 桌面、独立 Thunar 4.18.8、Firefox 162 本地页面和 Windows Terminal 中 Bash 提示符的移动。已在私有 tmux 3.4 会话验证 Bash 和 Claude Code 2.1.352 的输入，在已登录的 Claude Desktop 输入区确认了测试附件，在本机 mstsc 会话确认了 Thunar 当前目录的文件移动。以上检查不覆盖第三方应用上传或自定义快捷键。
 
 ## 找回 Xfce 窗口
 
@@ -151,6 +201,9 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 node --test work/tests/test-panel.cjs
 node work/tests/test-mihomo.cjs /path/to/mihomo
 python3 work/tests/test-import.py
+python3 work/tests/test-clipboard-files.py
+powershell.exe -NoProfile -STA -File work/tests/Test-ClipboardFiles.ps1
+powershell.exe -NoProfile -STA -File work/tests/Test-ClipboardShell.ps1
 pwsh -NoProfile -File work/tests/Test-Diagnose.ps1
 docker run --rm --privileged -v "$PWD:/src:ro" ubuntu:24.04 bash /src/work/tests/guest-e2e.sh
 work/tests/setup-resume.sh /path/to/ubuntu-24.04-wsl-amd64.wsl   # 安装中断后的继续和重装，需要 Docker 和 pwsh

@@ -75,6 +75,11 @@ if check_only:
     print(json.dumps(commands, ensure_ascii=False))
     raise SystemExit(0)
 
+if os.environ.get('CLAUDE_XFCE_TRIAL') == '1':
+    sys.path.insert(0, '/usr/local/libexec')
+    from claude_trial_launch import launch
+    launch(commands)
+
 os.environ.update({
     'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/claude-workspace/input-method/bus',
     'XDG_RUNTIME_DIR': '/run/claude-workspace/input-method',

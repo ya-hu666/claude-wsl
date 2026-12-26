@@ -1,0 +1,319 @@
+#!/usr/bin/python3 -I
+"""One explicit file paste. Data never travels over the desktop clipboard pipe."""
+import base64
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tempfile
+
+BLOCK = 1024 * 1024
+VERSION = 'file-paste-1'
+STATE = Path('/run/claude-workspace')
+BATCH = re.compile(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{32}')
+
+
+def require(ok, message='Invalid paste request'):
+    if not ok:
+        raise ValueError(message)
+
+
+def message(**payload):
+    print(json.dumps(payload, ensure_ascii=True, separators=(',', ':')), flush=True)
+
+
+def line(stream, first=False):
+    data = stream.readline(16385)
+    if first:
+        # .NET Framework can emit a preamble when it creates StandardInput.
+        data = data.removeprefix(b'\xef\xbb\xbf')
+    require(data.endswith(b'\n') and len(data) <= 16384, 'Missing or oversized paste record')
+    return data[:-1].decode('ascii')
+
+
+def relative(encoded):
+    name = base64.b64decode(encoded, validate=True).decode('utf-8')
+    parts = name.split('/')
+    require(all(p not in ('', '.', '..') and len(p.encode()) <= 255 for p in parts))
+    require(not re.search(r'[\x00-\x1f\x7f\\]', name))
+    return name
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def private_folder(home, *parts):
+    path = home
+    for part in parts:
+        child = path / part
+        try:
+            child.mkdir(mode=0o700)
+            sync_dir(path)
+        except FileExistsError:
+            pass
+        info = child.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                and not info.st_mode & 0o022, 'Unsafe paste directory')
+        path = child
+    return path
+
+
+def publish(source, target):
+    # Never replace an existing file, including an empty directory or dangling link.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def unique(path):
+    if not os.path.lexists(path):
+        return path
+    for n in range(2, 10002):
+        candidate = path.with_name(f'{path.stem} ({n}){path.suffix}')
+        if not os.path.lexists(candidate):
+            return candidate
+    raise FileExistsError('Too many name conflicts')
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        require(stat.S_ISREG(os.fstat(f.fileno()).st_mode))
+        for chunk in iter(lambda: f.read(BLOCK), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def receive(stream, stage, count):
+    # Top-level items have numeric IDs so equal names from different parents
+    # stay distinct. Only parents created by earlier records may be used.
+    require(0 < count <= 100000)
+    roots, names, folders, files = [], [], set(), {}
+    while True:
+        record = line(stream)
+        if record == 'E':
+            break
+        kind, index, size, encoded = record.split(' ')
+        index, size = int(index), int(size)
+        require(kind in ('D', 'F') and 0 <= size <= 2**63 - 1)
+        name = relative(encoded)
+        if '/' not in name:
+            require(index == len(roots) < count)
+            roots.append(unique(stage / name))
+            names.append(name)
+        require(0 <= index < len(roots))
+        path = roots[index]
+        if '/' in name:
+            top, tail = name.split('/', 1)
+            require(top == names[index])
+            path = path / tail
+            require(path.parent in folders)
+        if kind == 'D':
+            require(size == 0)
+            path.mkdir(mode=0o700)
+            folders.add(path)
+            continue
+        if size > shutil.disk_usage(stage).free:
+            raise OSError(28, 'Not enough space')
+        h = hashlib.sha256()
+        with path.open('xb') as f:
+            while size:
+                chunk = stream.read(min(size, BLOCK))
+                require(chunk, 'Interrupted transfer')
+                size -= len(chunk)
+                h.update(chunk)
+                f.write(chunk)
+            f.flush()
+            os.fsync(f.fileno())
+        require(line(stream) == 'H ' + h.hexdigest(), 'Content mismatch')
+        files[path] = h.hexdigest()
+    require(len(roots) == count)
+    for path in sorted(folders, key=lambda p: -len(p.parts)):
+        sync_dir(path)
+    sync_dir(stage)
+    return roots, folders, files, names
+
+
+def verify(roots, folders, files):
+    actual = set()
+    for root in roots:
+        pending = [root]
+        while pending:
+            path = pending.pop()
+            actual.add(path)
+            mode = path.lstat().st_mode
+            if path in folders:
+                require(stat.S_ISDIR(mode))
+                pending.extend(path.iterdir())
+            else:
+                require(stat.S_ISREG(mode) and path in files and digest(path) == files[path],
+                        'Published file changed')
+    require(actual == folders.union(files), 'Published tree changed')
+
+
+def store(stream, home, destination, batch, count, before_publish):
+    require(BATCH.fullmatch(batch))
+    direct = destination == 'desktop' or isinstance(destination, Path)
+    if isinstance(destination, Path):
+        parent = destination
+        require(parent.is_relative_to(home) and parent.resolve(strict=True) == parent)
+        info = parent.stat()
+        require(info.st_uid == os.getuid() and not info.st_mode & 0o022)
+    elif direct:
+        parent = private_folder(home, 'Desktop')
+    elif destination == 'saved':
+        parent = private_folder(home, 'ClipboardFiles')
+    else:
+        require(destination == 'imports')
+        parent = private_folder(home, 'Downloads', 'Imports')
+    stage = Path(tempfile.mkdtemp(prefix='.' + batch + '-', dir=parent))
+    stage_identity = stage.lstat()
+    published = []
+    try:
+        roots, dirs, files, names = receive(stream, stage, count)
+        require(before_publish(), 'Paste target changed')
+        require(parent.resolve(strict=True) == parent and os.path.samestat(stage_identity, stage.lstat()))
+        if direct:
+            # Publish one top-level entry at a time; a failure leaves any
+            # already published files untouched and never authorizes a move.
+            for root, name in zip(roots, names):
+                target = unique(parent / name)
+                publish(root, target)
+                published.append(target)
+        else:
+            final = parent / batch
+            publish(stage, final)
+            published = [final / root.name for root in roots]
+        sync_dir(parent)
+        mapping = dict(zip(roots, published))
+        def result(path):
+            top, *rest = path.relative_to(stage).parts
+            return mapping[stage / top].joinpath(*rest)
+        verify(published, {result(d) for d in dirs}, {result(p): h for p, h in files.items()})
+        return published
+    except BaseException:
+        if published:
+            message(status='partial', paths=[str(p) for p in published])
+        raise
+    finally:
+        if stage.exists() and os.path.samestat(stage_identity, stage.lstat()):
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def terminal_state(token):
+    """Read only the current line in the one owned pane. Never log its contents."""
+    import subprocess
+    require(re.fullmatch('[a-f0-9]{32}', token))
+    command = ['/usr/bin/tmux', '-L', 'cw-' + token]
+    def query(*args):
+        return subprocess.check_output(command + list(args), timeout=2, stderr=subprocess.DEVNULL).decode().rstrip('\n')
+    fmt = '#{session_attached}:#{window_panes}:#{pane_in_mode}:#{pane_dead}:#{cursor_y}:#{cursor_x}:#{pane_tty}:#{pane_id}:#{pane_pid}'
+    state = query('display-message', '-p', '-t', '=paste:', fmt)
+    fields = state.split(':')
+    require(fields[:4] == ['1', '1', '0', '0'])
+    y, x, tty, pane, owner = fields[4:]
+    require(re.fullmatch(r'/dev/pts/[0-9]+', tty))
+    # Linux /proc stat reports the controlling terminal's foreground process group.
+    info = Path('/proc', owner, 'stat').read_text().rsplit(')', 1)[1].split()
+    foreground = int(info[5])
+    require(foreground > 0)
+    process = Path('/proc', str(foreground))
+    executable = (process / 'exe').readlink()
+    require((process / 'fd/0').readlink() == Path(tty))
+    row = query('capture-pane', '-p', '-t', pane, '-S', y, '-E', y)
+    if executable == Path('/usr/bin/bash'):
+        require(re.match(r'^claude-wsl:.*\$(?: |$)', row) and foreground == int(owner),
+                'Only the interactive shell prompt accepts paths')
+        kind = 'bash'
+    elif (executable.name == 'claude' or executable.parent == Path('/home/claude/.local/share/claude/versions')):
+        # A selection menu also uses ❯. Require the framed input row, with
+        # the cursor beyond the prompt marker, before inserting any paths.
+        require(int(y) > 0 and int(x) >= 2 and re.match(r'^[❯›](?:\s|$)', row),
+                'Return to the Claude Code prompt')
+        above = str(int(y) - 1)
+        border = query('capture-pane', '-p', '-t', pane, '-S', above, '-E', above)
+        require(re.match('^─{8,}', border), 'Not an editable Claude Code prompt')
+        kind = 'claude'
+    else:
+        raise ValueError('No recognized terminal prompt')
+    return (kind, token, pane, foreground, state, hashlib.sha256(row.encode()).digest())
+
+
+def paste_terminal(before, paths):
+    import shlex
+    import subprocess
+    kind, token, pane = before[:3]
+    paths = [str(p) for p in paths]
+    require(not any(re.search(r'[\x00-\x1f\x7f]', p) for p in paths))
+    text = shlex.join(paths) if kind == 'bash' else ' '.join(
+        json.dumps(p, ensure_ascii=False) if re.search(r'[\s"\\]', p) else p for p in paths)
+    command = ['/usr/bin/tmux', '-L', 'cw-' + token]
+    name = 'files-' + os.urandom(8).hex()
+    subprocess.run(command + ['load-buffer', '-b', name, '-'], input=text.encode(),
+                   check=True, timeout=4, stderr=subprocess.DEVNULL)
+    try:
+        require(terminal_state(token) == before, 'Terminal changed')
+        subprocess.run(command + ['paste-buffer', '-p', '-d', '-b', name, '-t', pane],
+                       check=True, timeout=2, stderr=subprocess.DEVNULL)
+    finally:
+        subprocess.run(command + ['delete-buffer', '-b', name], stderr=subprocess.DEVNULL, timeout=2)
+
+
+def run(mode, token):
+    """Do not read any file bytes until both sides have checked the target."""
+    require(os.geteuid() != 0 and os.readlink('/proc/self/ns/net') == (STATE / 'netns-id').read_text().strip())
+    os.umask(0o077)
+    if mode == 'terminal':
+        state = terminal_state(token)
+        target, title = 'terminal', ''
+        current = lambda: state == terminal_state(token)
+        deliver = lambda paths: paste_terminal(state, paths)
+    else:
+        import runpy
+        gui = runpy.run_path(str(Path(__file__).with_name('claude-clipboard-target')))['Target'](mode)
+        target, title = gui.kind, gui.title
+        current, deliver = gui.current, gui.deliver
+        if target == 'terminal':
+            state = terminal_state(gui.token)
+            current = lambda: gui.current() and state == terminal_state(gui.token)
+            deliver = lambda paths: paste_terminal(state, paths)
+    stream = sys.stdin.buffer
+    folder = gui.folder if target == 'manager' else None
+    message(status='ready', version=VERSION, target=target, title=title, folder=str(folder) if folder else None)
+    version, batch, action, count = line(stream, first=True).split(' ')
+    require(version == VERSION and action in ('copy', 'cut') and current())
+    destination = 'desktop' if target == 'desktop' else ('saved' if action == 'cut' else 'imports')
+    def publish_allowed():
+        message(status='staged', id=batch)
+        if line(stream) != 'publish ' + batch or not current():
+            return False
+        if folder:
+            return gui.current_folder() == folder
+        return True
+    paths = store(stream, Path.home(), folder or destination, batch, int(count), publish_allowed)
+    message(status='stored', id=batch, paths=[str(p) for p in paths])
+    require(line(stream) == 'deliver ' + batch and current(), 'Target changed after saving')
+    if target not in ('desktop', 'manager'):
+        deliver(paths)
+    message(status='delivered', id=batch, target=target)
+
+
+if __name__ == '__main__':
+    try:
+        run(*sys.argv[1:])
+    except Exception as exc:
+        # A WSL process's stderr can end up in the launcher log.
+        message(status='error', reason=type(exc).__name__,
+                errno=getattr(exc, 'errno', None))
+        sys.exit(1)

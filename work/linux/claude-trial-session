@@ -29,6 +29,24 @@ sleep 0.6
 xfce4-panel --disable-wm-check &
 env XDG_CONFIG_HOME="$HOME/.config" fcitx5 --disable=wayland,cloudpinyin --verbose=default=2 &
 xfdesktop --disable-wm-check &
-sleep 1
-thunar "$HOME/Downloads" &
+if [[ "${CLAUDE_XFCE_TRIAL:-}" != 1 ]]; then
+    sleep 1
+    thunar "$HOME/Downloads" &
+else
+    # Observe the actual window manager, desktop and panel. A mapped Xephyr
+    # alone can still be a blank window. Never delay the shared RDP session.
+    /usr/bin/python3 - <<'PY' &
+import os, time, gi
+from pathlib import Path
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk
+screen = Gdk.Screen.get_default()
+for _ in range(90):
+    kinds = {w.get_type_hint().value_nick for w in screen.get_window_stack() or []}
+    if {'desktop', 'dock'} <= kinds and screen.get_window_manager_name() != 'unknown':
+        Path(os.environ['XDG_RUNTIME_DIR'], 'mapped').touch(exist_ok=False)
+        break
+    time.sleep(.2)
+PY
+fi
 wait

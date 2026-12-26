@@ -49,4 +49,16 @@ echo custom >"$shortcut"
 start_input
 [[ $(cat "$shortcut") == custom ]]
 [[ $(wc -l <"$tmp/panel") == 1 ]]
+check_startup() (
+    # Exercise the real startup tail without launching a desktop.
+    export XDG_RUNTIME_DIR="$tmp" CLAUDE_XFCE_TRIAL=$1
+    sleep() { :; }
+    thunar() { printf '%s\n' "$1" >>"$tmp/directories"; }
+    source <(sed -n '/^xfdesktop --disable-wm-check /,$p' "$session" | tail -n +2 | sed '/^    \/usr\/bin\/python3 - /,/^PY$/c\    :')
+)
+check_startup 1
+[[ ! -e "$tmp/directories" ]]
+check_startup ''
+[[ $(cat "$tmp/directories") == "$HOME/Downloads" ]]
+rm -f -- "$tmp/directories"
 echo 'Xfce input checks passed'

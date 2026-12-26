@@ -41,6 +41,21 @@ const launcher = (root, mode, timeout) => run(POWERSHELL, ['-NoProfile', '-Execu
   '-File', path.join(root, 'outputs', 'Start-Claude-WSL.ps1'), '-Mode', mode], { timeout });
 
 module.exports = {
+  // Called only for a running distribution. Never evaluate session-owned
+  // files as root or send the session token to the panel.
+  xfce: files => run(WSL, ['-d', DISTRO, '-u', 'claude', '--exec', '/bin/bash', '-c', `
+    dir=/run/claude-workspace/input-method/trial-desktop
+    if [[ ! -f "$dir/session.lock" ]] || flock -sn "$dir/session.lock" true; then
+      echo closed
+    elif [[ -f "$dir/xfce-status" && ! -L "$dir/xfce-status" ]]; then
+      head -c 40 "$dir/xfce-status"; echo
+    elif [[ -s "$dir/ready" ]]; then echo legacy
+    else echo starting; fi
+    for file in "$@"; do
+      if [[ -f "$file" && -r "$file" ]]; then sha256sum "$file" | cut -d ' ' -f1
+      else echo missing; fi
+    done
+  `, 'xfce-check', ...files], { timeout: 5000 }),
   // Listing does not boot the distribution; a guard query would.
   // "unknown" when WSL does not answer, for example right after the computer wakes up.
   async distro(ask = run) {
@@ -68,8 +83,9 @@ module.exports = {
     path.join(root, 'outputs', 'Start-WSL-Maintenance.ps1'), '-Mode', 'UpdateApps'], { timeout: 3600 * 1000, onText }),
   // Programs get a console of their own, so they outlive the panel.
   // hold keeps the window open after success, for results that have to be read.
-  open: (root, name, hold = false) => spawn(path.join(system32, 'cmd.exe'), ['/d', '/s', '/c', `"start "Claude-WSL" cmd.exe /d /s /c ""${path.join(root, 'Claude-WSL.cmd')}" ${name}""`],
-    { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, env: { ...process.env, ...(hold ? { CLAUDE_WSL_HOLD: '1' } : {}) } }).on('error', () => {}),
+  open: (root, name, hold = false, point = null) => spawn(path.join(system32, 'cmd.exe'), ['/d', '/s', '/c', `"start "Claude-WSL" cmd.exe /d /s /c ""${path.join(root, 'Claude-WSL.cmd')}" ${name}""`],
+    { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, env: { ...process.env,
+      ...(point ? { CLAUDE_TRIAL_POINT: point } : {}), ...(hold ? { CLAUDE_WSL_HOLD: '1' } : {}) } }).on('error', () => {}),
   assist: (root, what) => run(POWERSHELL, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'outputs', 'Assist.ps1'), what], { timeout: 1800 * 1000 }),
   // Starts the distribution. "complete" as in Test-Installed of Setup.ps1, then the components.
   guestState: () => guest(['/bin/bash', '-c', 'if test -x ' + GUARD + ' && grep -q claude-egress-guard /etc/wsl.conf; then echo complete; cat /var/lib/claude-workstation-rebuild/components.json 2>/dev/null; else echo unfinished; fi; exit 0'], { timeout: 60000 }),

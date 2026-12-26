@@ -4,12 +4,38 @@ import base64
 import hashlib
 import json
 import os
+from pathlib import Path
+import re
 import signal
+import socket
+import struct
 import sys
 import gi
 
+
+def attach(session):
+    """The supervisor owns the display. Never create one from a reconnect."""
+    state = Path('/run/claude-workspace')
+    if (os.geteuid() == 0 or os.readlink('/proc/self/ns/net') != (state / 'netns-id').read_text().strip()
+            or not re.fullmatch('[a-f0-9]{32}', session)):
+        raise SystemExit('Invalid desktop attachment')
+    control = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    control.settimeout(5)
+    control.connect('\0claude-trial-' + session)
+    _, uid, _ = struct.unpack('3i', control.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    display = control.recv(16).decode('ascii')
+    if uid != os.getuid() or not re.fullmatch(r':(?:9[0-9]|10[0-9])', display):
+        raise SystemExit('Desktop attachment refused')
+    runtime = state / 'input-method/trial-desktop'
+    os.environ.update(DISPLAY=display, XAUTHORITY=str(runtime / 'Xauthority'), XDG_RUNTIME_DIR=str(runtime))
+    os.environ.pop('WAYLAND_DISPLAY', None)
+    return control
+
+
+control = attach(sys.argv[2]) if sys.argv[1:2] == ['--attach'] else None
 os.environ['GDK_BACKEND'] = 'x11'
 gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 
@@ -19,12 +45,19 @@ class Bridge:
         self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         self.generation = 0
         self.revision = 0
+        self.base = 0
         self.fingerprint = None
         self.input = bytearray()
+        self.discard = False
         self.enabled = False
+        self.share_files = False
+        self.receiver = None
         self.clipboard.connect('owner-change', self.changed)
         os.set_blocking(sys.stdin.fileno(), False)
         GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.receive)
+        if control:
+            GLib.io_add_watch(control.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                              lambda *_: self.stop())
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.stop)
 
@@ -49,64 +82,174 @@ class Bridge:
             digest.update(pixels[row * stride:row * stride + w * n])
         return ('image', digest.digest())
 
+    def apply(self, line):
+        message = json.loads(line)
+        revision = message['revision']
+        if type(revision) is not int or revision <= self.revision or revision > 2**63 - 1:
+            return
+        kind = message['kind']
+        if kind not in ('text', 'image', 'init'):
+            raise ValueError('Unsupported format')
+        # Replies reference the sender's current revision. Only commit the
+        # receive watermark after decoding so a corrupt frame cannot block it.
+        self.base = revision
+        self.generation += 1
+        if control and not self.enabled:
+            try:
+                control.sendall(b'ready')
+            except OSError:
+                return self.stop()
+        self.enabled = True
+        self.share_files = message.get('files') is True
+        self.fingerprint = None
+        if kind == 'init':
+            self.revision = revision
+            return
+        payload = base64.b64decode(message['data'], validate=True)
+        if kind == 'text':
+            text = payload.decode('utf-8')
+            if '\0' in text:
+                raise ValueError('Invalid clipboard text')
+            key = ('text', hashlib.sha256(payload).digest())
+            self.clipboard.set_text(text, -1)
+        else:
+            loader = GdkPixbuf.PixbufLoader.new_with_type('png')
+            try:
+                loader.write(payload)
+            finally:
+                loader.close()
+            pixbuf = loader.get_pixbuf()
+            if pixbuf is None:
+                raise ValueError('Empty image')
+            image = pixbuf.copy()
+            key = self.image_key(image)
+            self.clipboard.set_image(image)
+        self.fingerprint = key
+        self.clipboard.get_display().flush()
+        self.revision = revision
+
     def receive(self, fd, condition):
         try:
             chunk = os.read(fd, 65536)
-            if not chunk:
-                return self.stop()
-            self.input.extend(chunk)
-            while b'\n' in self.input:
-                line, _, rest = self.input.partition(b'\n')
-                self.input = bytearray(rest)
-                message = json.loads(line)
-                revision = int(message['revision'])
-                if revision <= self.revision:
-                    continue
-                self.revision = revision
-                self.generation += 1
-                self.enabled = True
-                if message['kind'] == 'init':
-                    continue
-                payload = base64.b64decode(message['data'], validate=True)
-                if message['kind'] == 'text':
-                    text = payload.decode('utf-8')
-                    self.fingerprint = ('text', hashlib.sha256(payload).digest())
-                    self.clipboard.set_text(text, -1)
-                elif message['kind'] == 'image':
-                    loader = GdkPixbuf.PixbufLoader.new_with_type('png')
-                    loader.write(payload)
-                    loader.close()
-                    image = loader.get_pixbuf().copy()
-                    self.fingerprint = self.image_key(image)
-                    self.clipboard.set_image(image)
-                self.clipboard.get_display().flush()
-            return True
         except BlockingIOError:
             return True
-        except Exception as error:
-            print('clipboard receive failed: ' + type(error).__name__, file=sys.stderr, flush=True)
+        except OSError:
             return self.stop()
+        if not chunk:
+            return self.stop()
+        for piece in chunk.splitlines(keepends=True):
+            if not self.discard:
+                self.input.extend(piece)
+                if len(self.input) > 134217730:  # Windows MaxJsonLength plus CRLF
+                    self.discard = True
+                    self.input.clear()
+            if not piece.endswith(b'\n'):
+                continue
+            line, self.input = self.input, bytearray()
+            if self.discard:
+                self.discard = False
+                continue
+            try:
+                self.apply(line)
+            except (ValueError, TypeError, KeyError, RecursionError, OverflowError, GLib.Error) as error:
+                print('Skipped clipboard item: ' + type(error).__name__, file=sys.stderr, flush=True)
+        return True
 
     def changed(self, clipboard, event):
         if not self.enabled:
             return
+        if self.receiver is not None:
+            self.receiver.destroy()
+            self.receiver = None
         self.generation += 1
         generation = self.generation
-        revision = self.revision
-        clipboard.request_targets(self.targets, (generation, revision))
+        # GTK uses an invisible local window for our own retained copy. A
+        # new foreign owner is a user copy, even if the bytes are identical.
+        if control and event.owner:
+            if event.owner.get_window_type() != Gdk.WindowType.FOREIGN:
+                return
+            self.fingerprint = None
+        clipboard.request_targets(self.targets, (generation, self.base))
 
     def current(self, token):
-        return token == (self.generation, self.revision)
+        return token == (self.generation, self.base)
 
     def targets(self, clipboard, targets, *arguments):
         token = arguments[-1]
         if not self.current(token):
             return
         names = {atom.name() for atom in targets or []}
-        if any(name.startswith('image/') for name in names):
+        # Thunar and xfdesktop also advertise text. Taking ownership of that
+        # text would destroy the original X11 file selection and cut intent.
+        if 'x-special/gnome-copied-files' in names:
+            if self.share_files:
+                clipboard.request_contents(Gdk.Atom.intern('x-special/gnome-copied-files', False),
+                                           self.files, token)
+        elif control and 'image/png' in names:
+            self.request_png(clipboard, token, 0)
+        elif any(name.startswith('image/') for name in names):
             clipboard.request_image(self.image, token)
         elif names.intersection({'UTF8_STRING', 'TEXT', 'STRING', 'text/plain', 'text/plain;charset=utf-8'}):
             clipboard.request_text(self.text, token)
+
+    def files(self, clipboard, selection, token):
+        if not self.current(token) or not 0 < selection.get_length() <= 4 * 1024 * 1024:
+            return
+        try:
+            action, *uris = selection.get_data().decode('utf-8').splitlines()
+            if action not in ('copy', 'cut') or not 0 < len(uris) <= 4096:
+                return
+            home = Path.home()
+            paths = []
+            for uri in uris:
+                if '\0' in uri:
+                    return
+                name, host = GLib.filename_from_uri(uri)
+                path = Path(name)
+                relative = path.relative_to(home)
+                if (host or not relative.parts or '..' in relative.parts or path.resolve(strict=True) != path
+                        or not (path.is_file() or path.is_dir())):
+                    return
+                paths.append(str(relative))
+        except (ValueError, OSError, RuntimeError, GLib.Error):
+            return
+        self.fingerprint = None
+        self.send({'kind': 'files', 'paths': paths, 'base': token[1]})
+
+    def request_png(self, clipboard, token, attempt):
+        if not self.current(token):
+            return False
+        # X11 INCR uses the requestor's property for successive chunks.
+        # Never reuse the previous transfer's window or its pending events.
+        self.receiver = receiver = Gtk.Invisible()
+        receiver.realize()
+
+        def received(widget, selection, stamp):
+            if self.receiver is widget:
+                self.receiver = None
+                try:
+                    self.png(clipboard, selection, token, attempt)
+                finally:
+                    widget.destroy()
+
+        receiver.connect('selection-received', received)
+        if not Gtk.selection_convert(receiver, Gdk.SELECTION_CLIPBOARD,
+                                     Gdk.Atom.intern('image/png', False), Gdk.CURRENT_TIME):
+            received(receiver, None, 0)
+        return False
+
+    def png(self, clipboard, selection, token, attempt):
+        if not self.current(token):
+            return
+        # GTK's generic image request may silently fall back to JPEG if
+        # a large incremental PNG transfer races a new clipboard owner.
+        image = selection.get_pixbuf() if selection and selection.get_length() > 0 else None
+        if image is not None:
+            self.image(clipboard, image, token)
+        elif attempt < 2:
+            GLib.timeout_add(100, self.request_png, clipboard, token, attempt + 1)
+        else:
+            print('Skipped clipboard item: missing PNG', file=sys.stderr, flush=True)
 
     def text(self, clipboard, text, token):
         if not self.current(token) or text is None:
@@ -139,4 +282,5 @@ class Bridge:
         self.loop.run()
 
 
-Bridge().run()
+if __name__ == '__main__':
+    Bridge().run()

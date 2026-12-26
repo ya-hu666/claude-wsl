@@ -246,12 +246,14 @@ try {
 
         Step 'one-command reinstallation'
         & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/cp /etc/hostname /home/claude/projects/keep.txt
+        & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/mkdir -p /home/claude/ClipboardFiles
+        & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/cp /etc/hostname /home/claude/ClipboardFiles/keep.txt
         & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/cp /etc/hostname /home/claude/.claude/keep.txt
         Set-NetFirewallRule -Name Claude-WSL-Proxy -Program 'C:\old\mihomo.exe'
         Invoke-Script 'Setup.ps1' @('-Reinstall', '-Yes', '-Components', 'core')
         $program = (Get-NetFirewallRule -Name Claude-WSL-Proxy | Get-NetFirewallApplicationFilter).Program
         Confirm-That ($program -eq (Join-Path $root 'runtime\proxy\mihomo.exe')) 'the firewall rule follows the project'
-        Invoke-Launcher 'Run' @('/bin/bash', '-c', 'test -s ~/projects/keep.txt && test -s ~/.claude/keep.txt && test ! -e /usr/bin/xfce4-session')
+        Invoke-Launcher 'Run' @('/bin/bash', '-c', 'test -s ~/projects/keep.txt && test -s ~/ClipboardFiles/keep.txt && test -s ~/.claude/keep.txt && test ! -e /usr/bin/xfce4-session')
         Write-Host 'ok   personal files are restored into a new system'
         Invoke-Launcher 'Claude' @('--version')
         Invoke-Launcher 'Stop'
@@ -316,6 +318,8 @@ try {
         $found = (& (Join-Path $fresh 'outputs/Setup.ps1') -CheckOnly -Json | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object Name -eq '旧版文件夹').Detail
         Confirm-That ($found -contains $copy) "a new folder finds it: $found"
         & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/cp /etc/hostname /home/claude/projects/keep.txt
+        & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/mkdir -p /home/claude/ClipboardFiles
+        & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/cp /etc/hostname /home/claude/ClipboardFiles/keep.txt
         & (Join-Path $fresh 'outputs/Setup.ps1') -RemoveOld $copy -Uninstall -Yes
         Confirm-That ($LASTEXITCODE -eq 0) 'it ends without an error'
         Confirm-That (Test-Path -LiteralPath $sentinel) 'the new folder stays intact even before configuration'
@@ -325,6 +329,7 @@ try {
         $target = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude-WSL.lnk')).TargetPath
         Confirm-That ($target -eq (Join-Path $fresh 'Claude-WSL.cmd')) "the shortcut opens the new version: $target"
         $archive = (Get-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'Claude-WSL-Backup/pending.json') -Raw | ConvertFrom-Json).archive
+        Confirm-That ((& tar.exe -tzf $archive) -contains 'ClipboardFiles/keep.txt') 'moved attachments are in the backup'
         Confirm-That ((& tar.exe -tzf $archive) -contains 'projects/keep.txt') 'personal files are in the backup'
     }
     Write-Host "`nAll Windows tests passed."

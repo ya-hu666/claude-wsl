@@ -4,6 +4,9 @@ if [[ "$(readlink /proc/self/ns/net)" != "$(cat /run/claude-workspace/netns-id)"
     printf 'Use Claude-WSL.cmd shell to open the isolated browser.\n' >&2
     exit 1
 fi
+if [[ "${CLAUDE_XFCE_TRIAL:-}" == 1 ]]; then
+    exec /usr/local/libexec/claude_trial_launch.py /usr/local/bin/claude-browser "$@"
+fi
 # Avoid the native Wayland window path after WSLg Weston/RDP crashes.
 export GDK_BACKEND=x11
 export GALLIUM_DRIVER=d3d12
