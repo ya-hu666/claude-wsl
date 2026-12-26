@@ -214,5 +214,33 @@ if ($Mode -eq 'Run' -and $Command.Count -eq 1 -and $Command[0] -eq '/usr/local/b
     & powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Clipboard-Bridge.ps1') -Gateway $taskGateway
     exit $LASTEXITCODE
 }
-& wsl.exe -d Claude-WSL -u root --exec /usr/local/sbin/claude-workspace $taskAction $taskGateway @taskLinuxCommand
-exit $LASTEXITCODE
+$filePaste = $null
+$terminal = '/usr/local/libexec/claude-clipboard-terminal'
+# Leave scripted invocations, CLI flags and tmux command separators alone.
+$interactive = ($Mode -in 'Claude','Shell') -and ![Console]::IsInputRedirected -and ![Console]::IsOutputRedirected -and
+    ($Command.Count -eq 0 -or ($Mode -eq 'Claude' -and $Command.Count -eq 1 -and $Command[0] -notmatch '^-|;'))
+$gui = $Mode -eq 'Browser' -or ($Mode -eq 'Run' -and $Command[0] -in '/usr/local/bin/claude-desktop','/usr/local/bin/claude-files','/usr/local/bin/claude-browser')
+if (($interactive -or $gui) -and $env:CLAUDE_NO_FILE_PASTE -ne '1') {
+    # Keep a new launcher compatible with an older guest until it is updated.
+    & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/test -x $terminal
+    if ($LASTEXITCODE -eq 0) {
+        . (Join-Path $PSScriptRoot 'Clipboard-Files.ps1')
+        if ($interactive) {
+            $fileSession = [Guid]::NewGuid().ToString('N')
+            $filePaste = Start-FilePasteHost $taskGateway terminal $fileSession
+            if ($filePaste) {
+                if ($Mode -eq 'Shell') { $taskLinuxCommand = @('/bin/bash','--login') + @($Command) }
+                $taskAction = 'run'
+                $taskLinuxCommand = @($terminal, $fileSession) + $taskLinuxCommand
+            }
+        } else {
+            $filePaste = Start-FilePasteHost $taskGateway gui
+        }
+    }
+}
+try {
+    & wsl.exe -d Claude-WSL -u root --exec /usr/local/sbin/claude-workspace $taskAction $taskGateway @taskLinuxCommand
+    exit $LASTEXITCODE
+} finally {
+    if ($filePaste) { $filePaste.Dispose() }
+}

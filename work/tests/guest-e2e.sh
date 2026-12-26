@@ -37,6 +37,7 @@ if [[ "$part" != inside ]]; then
         python3 "$src/work/rebuild/guest/deploy.py" install --with desktop,ssh,devtools 2>/dev/null
         grep -q '^# mine' /home/claude/.bashrc
         python3 "$src/work/rebuild/guest/deploy.py" verify
+        runuser -u claude -- python3 -B "$src/work/tests/test-xfce-file-paste.py"
     fi
 
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test-ca -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null

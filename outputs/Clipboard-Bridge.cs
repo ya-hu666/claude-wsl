@@ -30,7 +30,7 @@ public static class ClaudeClipboardBridge
     {
         var data = Clipboard.GetDataObject();
         kind = "init";
-        if (data == null) return null;
+        if (data == null || data.GetDataPresent(DataFormats.FileDrop, false)) return null;
         // Use the native bitmap path for screenshots; PNG covers image-only apps.
         if (data.GetDataPresent(DataFormats.Bitmap))
         {
