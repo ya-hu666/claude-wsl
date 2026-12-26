@@ -32,6 +32,8 @@ outputs/Window.cs
 outputs/Window.ps1
 panel/config.cjs
 panel/index.html
+panel/logo.ico
+panel/logo.svg
 panel/server.cjs
 panel/system.cjs
 panel/webview2/LICENSE

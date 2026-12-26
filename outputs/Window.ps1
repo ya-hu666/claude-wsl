@@ -30,6 +30,14 @@ try {
     foreach ($library in $libraries) { $null = [Reflection.Assembly]::LoadFrom($library) }
     [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::SetLoaderDllFolderPath($folder)
     Add-Type -Path (Join-Path $PSScriptRoot 'Window.cs') -ReferencedAssemblies (@('System.Core', 'System.Drawing', 'System.Windows.Forms') + $libraries)
+    # An icon on the desktop from before the program had its own.
+    try {
+        $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude-WSL.lnk'
+        if (Test-Path -LiteralPath $link) {
+            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+            if ($shortcut.TargetPath -eq (Join-Path $root 'Claude-WSL.cmd') -and $shortcut.IconLocation -like '*wsl.exe,0') { & (Join-Path $PSScriptRoot 'Assist.ps1') shortcut }
+        }
+    } catch { }
     $theme = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction SilentlyContinue
     [ClaudeWsl.PanelWindow]::Open($root, $Url, ($theme -and $theme.AppsUseLightTheme -eq 0))
 } catch {

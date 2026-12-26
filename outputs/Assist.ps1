@@ -61,7 +61,7 @@ function New-Shortcut {
     $shortcut.TargetPath = Join-Path $root 'Claude-WSL.cmd'
     $shortcut.WorkingDirectory = $root
     $shortcut.WindowStyle = 7
-    $shortcut.IconLocation = "$wsl,0"
+    $shortcut.IconLocation = (Join-Path $root 'panel\logo.ico') + ',0'
     $shortcut.Save()
 }
 try {

@@ -29,6 +29,14 @@ function Save-Screen([string]$Name) {
 $shown = { @(Get-Windows | Where-Object { $_.MainWindowTitle -eq 'Claude-WSL' }).Count -eq 1 }
 function Close-Window { $null = @(Get-Windows)[0].CloseMainWindow() }
 
+# A shortcut from before the program had its own icon.
+$link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Claude-WSL.lnk'
+$shell = New-Object -ComObject WScript.Shell
+$old = $shell.CreateShortcut($link)
+$old.TargetPath = Join-Path $root 'Claude-WSL.cmd'
+$old.IconLocation = (Join-Path $env:SystemRoot 'System32\wsl.exe') + ',0'
+$old.Save()
+
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $start = Start-Process -FilePath (Join-Path $root 'Claude-WSL.cmd') -PassThru
 Confirm-That (Wait-Until $shown) "the window shows the page after $([Math]::Round($watch.Elapsed.TotalSeconds, 1)) s"
@@ -36,6 +44,7 @@ $window = @(Get-Windows)[0]
 Confirm-That ([Test.Native]::IsWindowVisible($window.MainWindowHandle)) 'it is visible'
 Confirm-That (Wait-Until { $start.HasExited } 10) 'the console is closed'
 Confirm-That (@(Get-Servers).Count -eq 1) 'one panel runs'
+Confirm-That ($shell.CreateShortcut($link).IconLocation -eq (Join-Path $root 'panel\logo.ico') + ',0') 'the shortcut has the new icon'
 Start-Sleep -Seconds 8  # The checks of this computer appear.
 Save-Screen 'open'
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'panel'), (Join-Path $root 'outputs') -Recurse -File) { [IO.File]::Open($file.FullName, 'Open', 'ReadWrite', 'None').Dispose() }

@@ -1,3 +1,5 @@
+<img src="panel/logo.svg" alt="Claude-WSL logo" width="96">
+
 # Claude-WSL
 
 在 Windows 上搭一个网络隔离的 Claude 工作环境。Claude Code、Claude Desktop 和浏览器运行在独立的 WSL 发行版里，所有流量只能从你指定的固定 IP 出去。出口 IP 不对时，网络会自动断开。
