@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   enable:
     if: >-
-      !github.event.pull_request.draft &&
+      github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
       (github.event.pull_request.user.id == 207642661 ||
        github.event.pull_request.user.id == 343798282) &&
