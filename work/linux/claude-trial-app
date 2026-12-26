@@ -4,6 +4,13 @@ if [[ "$EUID" == 0 || "$(readlink /proc/self/ns/net)" != "$(cat /run/claude-work
     printf 'Use the isolated workspace launcher.\n' >&2
     exit 1
 fi
+if [[ "${CLAUDE_XFCE_TRIAL:-}" == 1 ]]; then
+    case "${1:-}" in
+        files) exec /usr/local/bin/claude-files ;;
+        browser) exec /usr/local/bin/claude-browser --new-window about:blank ;;
+        claude) exec /usr/local/bin/claude-desktop ;;
+    esac
+fi
 case "${1:-}" in
     files) exec thunar "$HOME/Downloads" ;;
     terminal) exec xfce4-terminal --disable-server --working-directory="$HOME/projects" --command=/usr/local/libexec/claude-trial-shell ;;

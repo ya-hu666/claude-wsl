@@ -6,7 +6,7 @@ ALL = ["new", "update", "replace", "components", "maintain", "reinstall", "unins
 # Text and the page of the panel, which the linux job covers.
 LIGHT = r"\.md$|LICENSE$|^\.gitignore$|^panel/index\.html$"
 TESTS = r"^\.github/|^work/tests/select-tests\.py$"
-GUEST = r"^work/linux/|^work/rebuild/guest/|^work/tests/(guest-e2e\.sh|fake-proxy\.py|vnc-auth\.py|test-xfce-file-paste\.py)$"
+GUEST = r"^work/linux/|^work/rebuild/guest/|^work/tests/(guest-e2e\.sh|fake-proxy\.py|vnc-auth\.py|xfce-input\.sh|test-xfce-.*\.py)$"
 RESUME = r"^outputs/Setup\.ps1$|^work/linux/bootstrap\.sh$|^work/rebuild/guest/|^work/tests/(setup-resume\.sh|fake-wsl\.sh|Run-Setup\.ps1)$"
 # These cases cover code that a new core installation does not reach.
 CASES = {

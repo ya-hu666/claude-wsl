@@ -36,7 +36,23 @@ if [[ "$part" != inside ]]; then
         bash "$src/work/linux/bootstrap.sh" --packages-only --proxy DIRECT --with desktop,ssh,devtools >"$work/apt.log" 2>&1 || { tail -40 "$work/apt.log"; exit 1; }
         python3 "$src/work/rebuild/guest/deploy.py" install --with desktop,ssh,devtools 2>/dev/null
         grep -q '^# mine' /home/claude/.bashrc
-        python3 "$src/work/rebuild/guest/deploy.py" verify
+        desktop=/home/claude/Desktop
+        runuser -u claude -- test -r /usr/local/share/claude-trial/applications/claude-restore-icons.desktop
+        for item in files terminal firefox claude; do
+            runuser -u claude -- test -r "/usr/local/share/claude-trial/defaults/trial-$item.desktop"
+            test -x "$desktop/trial-$item.desktop"
+            cmp "$desktop/trial-$item.desktop" "/usr/local/share/claude-trial/defaults/trial-$item.desktop"
+        done
+        runuser -u claude -- rm "$desktop/trial-firefox.desktop"
+        echo '# mine' >>"$desktop/trial-claude.desktop"
+        runuser -u claude -- python3 -B "$src/work/tests/test-xfce-desktop.py"
+        for pass in 1 2; do
+            sleep 1  # The installer names backup archives with second resolution.
+            python3 "$src/work/rebuild/guest/deploy.py" install
+            test ! -e "$desktop/trial-firefox.desktop"
+            grep -q '^# mine' "$desktop/trial-claude.desktop"
+            python3 "$src/work/rebuild/guest/deploy.py" verify
+        done
         runuser -u claude -- python3 -B "$src/work/tests/test-xfce-file-paste.py"
     fi
 
