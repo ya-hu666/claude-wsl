@@ -182,12 +182,64 @@ def clipboard():
                 return json.loads(peer.stdout.readline())
         raise AssertionError('Timed out waiting for clipboard data')
 
-    def frame(kind, data, revision):
-        return json.dumps(dict(kind=kind, data=base64.b64encode(data).decode(), revision=revision)).encode() + b'\n'
+    def frame(kind, data, revision, files=True):
+        return json.dumps(dict(kind=kind, data=base64.b64encode(data).decode(),
+                               revision=revision, files=files)).encode() + b'\n'
 
     def copy(text):
         clip.set_text(text, -1)
         clip.get_display().flush()
+
+    def file_selection(peer):
+        # Like Thunar, offer both files and text. The bridge must never
+        # replace our selection, even for an unsupported source.
+        folder = Path.home() / 'folder'
+        file = Path.home() / '文 #%.txt'
+        link = Path.home() / 'link'
+        folder.mkdir(exist_ok=True)
+        file.touch()
+        if not link.is_symlink():
+            link.symlink_to(file)
+        atom = Gdk.Atom.intern('x-special/gnome-copied-files', False)
+        def offer(action, uri, expected, enabled=True):
+            owner = Gtk.Invisible()
+            owner.realize()
+            payload = f'{action}\n{folder.as_uri()}\n{uri}'.encode()
+            requested = []
+            def provide(widget, selection, info, stamp):
+                requested.append(info)
+                selection.set(selection.get_target(), 8, payload if info == 0 else b'fallback')
+            owner.connect('selection-get', provide)
+            Gtk.selection_add_target(owner, Gdk.SELECTION_CLIPBOARD, atom, 0)
+            Gtk.selection_add_target(owner, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern('UTF8_STRING', False), 1)
+            assert Gtk.selection_owner_set(owner, Gdk.SELECTION_CLIPBOARD, Gdk.CURRENT_TIME)
+            clip.get_display().sync()
+            try:
+                if expected:
+                    assert read(peer) == dict(kind='files', paths=[folder.name, file.name], base=4)
+                else:
+                    deadline = time.monotonic() + (2 if enabled else .2)
+                    while not requested and time.monotonic() < deadline:
+                        while Gtk.events_pending():
+                            Gtk.main_iteration()
+                        time.sleep(.01)
+                    assert not select.select([peer.stdout], [], [], .1)[0]
+                assert requested == ([0] if enabled else [])
+                assert clip.wait_for_contents(atom).get_data() == payload
+            finally:
+                owner.destroy()
+        for invalid in ('file:///etc/passwd', 'file://server/share', link.as_uri(), 'https://example.org/'):
+            offer('copy', invalid, False)
+        for action in ('copy', 'cut'):
+            offer(action, file.as_uri(), True)
+        peer.stdin.write(frame('text', b'disabled', 5, files=False))
+        peer.stdin.flush()
+        for _ in range(80):
+            if clip.wait_for_text() == 'disabled':
+                break
+            time.sleep(.025)
+        assert clip.wait_for_text() == 'disabled'
+        offer('copy', file.as_uri(), False, enabled=False)
 
     for reconnect in (False, True):
         copy('local data')
@@ -229,6 +281,7 @@ def clipboard():
                 if reconnect:
                     copy('回传')
                     assert read(peer) == reply
+                file_selection(peer)
                 pix = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 3, 2)
                 pix.fill(0x885522ff)
                 if reconnect:
@@ -250,7 +303,7 @@ def clipboard():
                     clip.set_image(pix)
                     clip.get_display().flush()
                     assert read(peer) == image
-                peer.stdin.write(frame('text', b'test', 5) + frame('image', png, 6))
+                peer.stdin.write(frame('text', b'test', 6) + frame('image', png, 7))
                 peer.stdin.flush()
                 time.sleep(.6 if reconnect else .15)
                 assert clip.wait_for_image().get_width() == pix.get_width()
