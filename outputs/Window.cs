@@ -73,7 +73,7 @@ namespace ClaudeWsl
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(Math.Min((int)(640 * scale), area.Width), Math.Min((int)(480 * scale), area.Height));
             Size = new Size(Math.Min((int)(1040 * scale), area.Width), Math.Min((int)(760 * scale), area.Height));
-            try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "wsl.exe")); } catch (Exception) { }
+            try { Icon = new Icon(Path.Combine(root, "panel", "logo.ico")); } catch (Exception) { }
             text.Dock = view.Dock = DockStyle.Fill;
             text.TextAlign = ContentAlignment.MiddleCenter;
             text.Padding = new Padding((int)(40 * scale));
