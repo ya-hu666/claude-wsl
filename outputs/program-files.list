@@ -8,6 +8,8 @@ outputs/Assist.ps1
 outputs/Check-WSLg-Display.ps1
 outputs/Clipboard-Bridge.cs
 outputs/Clipboard-Bridge.ps1
+outputs/Clipboard-Files.cs
+outputs/Clipboard-Files.ps1
 outputs/Connect-Isolated-SSH.cmd
 outputs/Diagnose.ps1
 outputs/Download-Proxy.cjs
@@ -63,6 +65,9 @@ work/linux/claude-browser
 work/linux/claude-chrome
 work/linux/claude-chrome.desktop
 work/linux/claude-clipboard-bridge
+work/linux/claude-clipboard-files
+work/linux/claude-clipboard-terminal
+work/linux/claude-clipboard-target
 work/linux/claude-code
 work/linux/claude-code-collaboration.md
 work/linux/claude-code-url-handler.desktop
@@ -205,8 +210,12 @@ work/tests/select-tests.py
 work/tests/setup-resume.sh
 work/tests/Test-ClipboardBridge.ps1
 work/tests/Test-Diagnose.ps1
+work/tests/Test-ClipboardFiles.ps1
+work/tests/Test-ClipboardShell.ps1
 work/tests/Test-Download.ps1
 work/tests/test-import.py
+work/tests/test-clipboard-files.py
+work/tests/test-xfce-file-paste.py
 work/tests/test-mihomo.cjs
 work/tests/test-panel.cjs
 work/tests/test-xfce-desktop.py

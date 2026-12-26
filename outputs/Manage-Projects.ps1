@@ -75,8 +75,14 @@ function Invoke-Python([string]$Code, [string[]]$Arguments) {
     $text -split "`n" | Where-Object { $_ }
 }
 
+$pasteOwned = $false
+$pasteLock = $null
 try {
     if ($Action -eq 'Clean') {
+        $pasteLock = [Threading.Mutex]::new($false, 'Local\ClaudeWSL-FilePaste')
+        try { $pasteOwned = $pasteLock.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $pasteOwned = $true }
+        if (!$pasteOwned) { throw '正在粘贴文件或维护环境，请稍后重试。' }
         $batches = @(Invoke-Python $imports @())
         if (!$batches.Count) { Write-Host '没有以前导入的文件。'; exit 0 }
         Write-Host '以前导入的文件（批次、大小、内容）：'
@@ -114,4 +120,7 @@ try {
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
+} finally {
+    if ($pasteOwned) { $pasteLock.ReleaseMutex() }
+    if ($pasteLock) { $pasteLock.Dispose() }
 }

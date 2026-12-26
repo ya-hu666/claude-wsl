@@ -43,6 +43,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: node --test work/tests/test-panel.cjs
       - run: python3 work/tests/test-import.py
+      - run: python3 work/tests/test-clipboard-files.py
       - run: pwsh -NoProfile -File work/tests/Test-Diagnose.ps1
       - name: Routes through policy groups and chained nodes with the real mihomo
         env:
@@ -93,6 +94,12 @@ jobs:
       - name: Xfce window recovery and archive updates
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File work\tests\Test-XfceUpdate.ps1
+      - name: Windows file paste and simulated Shell acknowledgement
+        shell: cmd
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File work\tests\Test-ClipboardFiles.ps1
+      - name: Native Shell move of a disposable file
+        shell: cmd
+        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File work\tests\Test-ClipboardShell.ps1
       - name: Downloads through the system proxy
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File work\tests\Test-Download.ps1 -ChangeSystemProxy

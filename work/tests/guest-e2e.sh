@@ -53,6 +53,7 @@ if [[ "$part" != inside ]]; then
             grep -q '^# mine' "$desktop/trial-claude.desktop"
             python3 "$src/work/rebuild/guest/deploy.py" verify
         done
+        runuser -u claude -- python3 -B "$src/work/tests/test-xfce-file-paste.py"
     fi
 
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test-ca -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null

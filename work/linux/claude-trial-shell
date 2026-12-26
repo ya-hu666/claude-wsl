@@ -1,2 +1,2 @@
 #!/bin/bash
-exec /bin/bash --noprofile --rcfile /usr/local/libexec/claude-trial-bashrc -i
+exec /usr/local/libexec/claude-clipboard-terminal auto /bin/bash --noprofile --rcfile /usr/local/libexec/claude-trial-bashrc -i
