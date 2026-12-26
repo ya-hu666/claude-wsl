@@ -536,7 +536,10 @@ function Update-Distribution {
 $pasteOwned = $false
 $pasteLock = $null
 try {
-    if (!$CheckOnly -and !$Json -and !$ProxyOnly -and !$Adopt) {
+    # Only the Windows clipboard listener owns this session mutex. Independent
+    # Linux test distributions can run setup concurrently.
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and
+        !$CheckOnly -and !$Json -and !$ProxyOnly -and !$Adopt) {
         $pasteLock = [Threading.Mutex]::new($false, 'Local\ClaudeWSL-FilePaste')
         try { $pasteOwned = $pasteLock.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $pasteOwned = $true }
