@@ -205,5 +205,6 @@ work/tests/test-panel.cjs
 work/tests/Test-ProxyRestart.ps1
 work/tests/Test-Syntax.ps1
 work/tests/Test-Update.ps1
+work/tests/Test-Window.ps1
 work/tests/Test-Windows.ps1
 work/tests/vnc-auth.py
