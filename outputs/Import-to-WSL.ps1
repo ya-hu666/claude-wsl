@@ -238,7 +238,7 @@ try {
         Add-Type -AssemblyName System.Windows.Forms
         [Windows.Forms.Clipboard]::SetText($paths -join "`n")
         Write-Host '路径已复制，在 Claude Code 里直接粘贴即可。'
-    } catch { Write-Host '在 Claude Code 中可以直接使用这个路径。' }
+    } catch { Write-Host '文件已导入，路径未能复制到剪贴板。请手动复制上方路径。' -ForegroundColor Yellow }
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1

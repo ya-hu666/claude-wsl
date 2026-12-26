@@ -11,6 +11,9 @@ for argument in "$@"; do
         *) printf 'Only local files and Claude application links are accepted.\n' >&2; exit 1 ;;
     esac
 done
+if [[ "${CLAUDE_XFCE_TRIAL:-}" == 1 ]]; then
+    exec /usr/local/libexec/claude_trial_launch.py /usr/local/bin/claude-desktop "$@"
+fi
 source /etc/claude-workspace/profile.sh
 if /usr/bin/python3 /usr/local/libexec/claude-local-desktop.py app-check; then
     exec /usr/bin/python3 /usr/local/libexec/claude-local-desktop.py app-exec claude "$@"

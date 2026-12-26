@@ -1,0 +1,110 @@
+#!/usr/bin/python3
+"""Restore missing shortcuts without replacing any existing directory entry."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+TEMPLATES = Path('/usr/local/share/claude-trial/defaults')
+DESKTOP = Path.home() / 'Desktop'
+NETNS = Path('/run/claude-workspace/netns-id')
+ICONS = {'files': '文件与下载', 'terminal': '终端与 Code', 'firefox': 'Firefox', 'claude': 'Claude'}
+
+
+def missing():
+    return [key for key in ICONS if not os.path.lexists(DESKTOP / f'trial-{key}.desktop')]
+
+
+def restore(selected):
+    skipped = []
+    for key in ICONS:
+        if key not in selected:
+            continue
+        name = f'trial-{key}.desktop'
+        try:
+            if DESKTOP.is_symlink():
+                raise OSError('Unexpected desktop link')
+            DESKTOP.mkdir(mode=0o700, exist_ok=True)
+            data = (TEMPLATES / name).read_bytes()
+            with tempfile.NamedTemporaryFile(dir=DESKTOP, prefix='.restore-') as staged:
+                staged.write(data)
+                staged.flush()
+                os.fchmod(staged.fileno(), 0o700)
+                # link fails atomically if a file, directory or dangling link
+                # appeared while the dialog was open.
+                os.link(staged.name, DESKTOP / name)
+        except OSError:
+            skipped.append(ICONS[key])
+    return skipped
+
+
+def main():
+    if os.geteuid() == 0:
+        raise SystemExit('Run as the desktop user.')
+    if sys.argv[1:] == ['--initialize']:
+        # Invoked by deploy.py as the desktop user on first install only.
+        initial = missing()
+        if restore(initial):
+            raise SystemExit('Could not initialize the desktop shortcuts.')
+        for key in initial:
+            path = DESKTOP / f'trial-{key}.desktop'
+            if (path.is_symlink() or path.stat().st_mode & 0o777 != 0o700
+                    or path.read_bytes() != (TEMPLATES / path.name).read_bytes()):
+                raise SystemExit('Desktop shortcut verification failed.')
+        return
+    if (os.environ.get('CLAUDE_XFCE_TRIAL') != '1'
+            or os.readlink('/proc/self/ns/net') != NETNS.read_text().strip()):
+        raise SystemExit('Use the Xfce desktop menu.')
+    import gi
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import Gtk
+
+    dialog = Gtk.Dialog(title='恢复默认桌面图标')
+    dialog.set_border_width(12)
+    dialog.set_default_size(340, -1)
+    dialog.set_resizable(False)
+    area = dialog.get_content_area()
+    area.set_spacing(10)
+    options = {key: Gtk.CheckButton(label=ICONS[key]) for key in missing()}
+    if options:
+        dialog.add_button('取消', Gtk.ResponseType.CANCEL)
+        confirm = dialog.add_button('恢复所选', Gtk.ResponseType.OK)
+        confirm.set_sensitive(False)
+        area.add(Gtk.Label(label='仅恢复勾选的图标，已有文件保持不变。', xalign=0))
+        all_items = Gtk.CheckButton(label='全选')
+        area.add(all_items)
+        area.add(Gtk.Separator())
+
+        def toggle_all(button):
+            active = button.get_active()
+            for option in options.values():
+                option.set_active(active)
+
+        def refresh(_):
+            count = sum(option.get_active() for option in options.values())
+            confirm.set_sensitive(count > 0)
+            with all_items.handler_block(handler):
+                all_items.set_inconsistent(0 < count < len(options))
+                all_items.set_active(count == len(options))
+
+        handler = all_items.connect('toggled', toggle_all)
+        for option in options.values():
+            area.add(option)
+            option.connect('toggled', refresh)
+    else:
+        area.add(Gtk.Label(label='没有需要恢复的默认图标。'))
+        dialog.add_button('关闭', Gtk.ResponseType.CLOSE)
+    dialog.show_all()
+    if dialog.run() == Gtk.ResponseType.OK:
+        skipped = restore([key for key, option in options.items() if option.get_active()])
+        if skipped:
+            note = Gtk.MessageDialog(transient_for=dialog, buttons=Gtk.ButtonsType.CLOSE,
+                                     message_type=Gtk.MessageType.WARNING, text='部分图标未恢复')
+            note.format_secondary_text('请检查同名文件或目录权限。未恢复的图标有 ' + '、'.join(skipped))
+            note.run()
+            note.destroy()
+    dialog.destroy()
+
+
+if __name__ == '__main__':
+    main()

@@ -288,6 +288,44 @@ test('installation saves the proxy, follows the script and verifies the exit', a
   assert.doesNotMatch(JSON.stringify(job), /secret/);
 });
 
+test('Xfce checks live files even after a successful install and never starts a stopped guest', async t => {
+  let distro = 'running', probes = 0;
+  const hash = require('node:crypto').createHash('sha256').update('launcher').digest('hex');
+  let report = 'ready connected\n' + hash;
+  const f = await fixture(t, {
+    distro: async () => distro, guestState: async () => ({ ...ok, out: 'complete\n["core","desktop"]' }),
+    setup: async () => ok, xfce: async () => { probes++; return { ...ok, out: report }; }
+  });
+  const root = path.resolve(f.dir, '../..');
+  fs.mkdirSync(path.join(root, 'outputs'));
+  fs.writeFileSync(path.join(root, 'outputs/Clipboard-Bridge.cs'), 'CLAUDE_CLIPBOARD_MODE=attach-v1');
+  fs.writeFileSync(path.join(root, 'work/linux/claude-trial-desktop'), 'launcher');
+  fs.writeFileSync(path.join(root, 'work/rebuild/guest/files.json'), JSON.stringify([
+    { path: '/usr/local/bin/claude-trial-desktop', source: 'claude-trial-desktop' }
+  ]));
+  await f.request('/api/install', { mode: 'update' }); await settled(f);
+  const env = async () => (await f.request('/api/environment')).json();
+  assert.equal((await env()).guestOutdated, false);
+  assert.deepEqual((await env()).xfce, { windows: true, matches: true, session: 'ready', clipboard: 'connected' });
+  report = 'legacy\nmissing';
+  assert.equal((await env()).guestOutdated, true);
+  report = 'invalid response';
+  assert.equal((await f.request('/api/xfce')).json().session, 'unknown');
+  distro = 'stopped';
+  const previous = probes;
+  assert.equal((await f.request('/api/xfce')).json().session, 'stopped');
+  assert.equal(probes, previous);
+});
+
+test('only Xfce accepts a bounded numeric monitor hint', async t => {
+  const points = [];
+  const f = await fixture(t, { open: (_, name, hold, point) => points.push(point) });
+  for (const center of [[2750,-50], [1.5,2], ['3',4], [0,100000], null])
+    await f.request('/api/open', { name: 'trial', center });
+  await f.request('/api/open', { name: 'browser', center: [1,2] });
+  assert.deepEqual(points, ['2750,-50', null, null, null, null, null]);
+});
+
 test('a failed application does not ask for the Linux update again', async t => {
   let last = '== 更新 Linux 环境\n';
   const f = await fixture(t, { setup: async (root, args, onText) => { onText(last); return { code: 1, out: '', err: '' }; } });
