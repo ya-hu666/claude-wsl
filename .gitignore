@@ -48,6 +48,7 @@ outputs/*.bak-*
 *.deb
 *.exe
 *.dll
+!panel/webview2/*.dll
 *.db
 *.lock
 *.tmp

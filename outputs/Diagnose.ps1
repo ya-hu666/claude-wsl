@@ -410,7 +410,7 @@ $readProject = {
         if ($text -match '^([0-9a-f]{7})[0-9a-f]{33} (\d{4}-\d\d-\d\d)') { "$($Matches[2])，$($Matches[1])" } elseif ($text) { 'Git 克隆' } else { '没有版本记录' }
     }
     # Compared with the repository, these show which version is in use. A checkout may use CRLF.
-    $prints = foreach ($path in 'Claude-WSL.cmd', 'outputs/Setup.ps1', 'outputs/Start-Claude-WSL.ps1', 'panel/server.cjs', 'panel/system.cjs', 'panel/config.cjs', 'runtime/prepare-proxy.cjs', 'runtime/subscription.cjs', 'work/linux/claude-egress-guard', 'work/linux/bootstrap.sh') {
+    $prints = foreach ($path in 'Claude-WSL.cmd', 'outputs/Setup.ps1', 'outputs/Start-Claude-WSL.ps1', 'outputs/Window.ps1', 'outputs/Window.cs', 'panel/server.cjs', 'panel/system.cjs', 'panel/config.cjs', 'runtime/prepare-proxy.cjs', 'runtime/subscription.cjs', 'work/linux/claude-egress-guard', 'work/linux/bootstrap.sh') {
         $file = Join-Path $root $path
         if (!(Test-Path -LiteralPath $file)) { "$path 缺少"; continue }
         $bytes = [Text.Encoding]::GetEncoding(28591).GetBytes([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file)).Replace("`r`n", "`n"))

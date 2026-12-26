@@ -8,9 +8,14 @@
 :root{color-scheme:light dark;--bg:#f3f5f6;--card:#fff;--ink:#182126;--dim:#5b6a72;--line:#d5dce0;--accent:#1f5f8b;--ok:#19704a;--bad:#a8322a;--wait:#8a5a00}
 @media(prefers-color-scheme:dark){:root{--bg:#12181b;--card:#1b2327;--ink:#e6ecef;--dim:#9aa9b1;--line:#344047;--accent:#7db8e0;--ok:#63c795;--bad:#f08b80;--wait:#e2b256}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
-main{max-width:860px;margin:0 auto;padding:28px 20px 60px}
-h1{font-size:17px;margin:0 0 16px;font-weight:600}h1 span{font-weight:400;margin:0 6px}h1 button{font-weight:400}
+body{margin:0;height:100vh;display:grid;grid-template:minmax(0,1fr) auto/184px minmax(0,1fr);background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{overflow:auto;padding:24px 28px 12px}main>*,form>*{max-width:820px}
+nav{grid-row:1/3;display:flex;flex-direction:column;gap:4px;padding:20px 12px;background:var(--card);border-right:1px solid var(--line);overflow:auto}
+nav>button{text-align:left;border-color:transparent;padding:9px 12px}nav>button[aria-current]{background:var(--bg);color:var(--accent);font-weight:600}
+nav footer{margin-top:auto;padding:0 12px;display:grid;gap:6px;justify-items:start}
+[data-on]{display:none}[data-page=home] [data-on=home],[data-page=proxy] [data-on=proxy],[data-page=parts] [data-on=parts],[data-page=care] [data-on=care]{display:block}
+#moved{grid-column:1/-1;place-self:center;padding:20px;text-align:center;font-size:17px}
+h1{font-size:17px;margin:0 12px 14px;font-weight:600}
 h2{font-size:17px;margin:0}
 section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:16px}
 p{margin:0}.dim{color:var(--dim);font-size:13.5px}
@@ -34,7 +39,7 @@ label.wide{grid-column:span 3}label.full{grid-column:1/-1}
 input,select,textarea{display:block;width:100%;margin-top:3px;padding:7px 9px;font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px}
 textarea{font:13px/1.5 Consolas,monospace;min-height:92px;resize:vertical}
 details{margin:12px 0}summary{cursor:pointer;color:var(--dim);font-size:13.5px}
-#message{position:sticky;bottom:12px;padding:12px 16px;background:var(--card);border:1px solid currentColor;border-radius:8px;overflow-wrap:anywhere}#message:empty{display:none}
+#message{margin:12px 28px 16px;max-width:820px;padding:12px 16px;background:var(--card);border:1px solid currentColor;border-radius:8px;overflow-wrap:anywhere}#message:empty{display:none}
 #steps{list-style:none;margin:12px 0 0;padding:0}#steps li{padding:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .launch{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:14px}
 .part{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line);color:var(--ink);font-size:15px;cursor:pointer}
@@ -50,22 +55,30 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
 .check small{display:block;color:var(--dim);font-size:13.5px}
 .end{justify-content:flex-end}.gap{margin-top:14px}
 [hidden]{display:none!important}
-@media(max-width:600px){label,label.wide{grid-column:1/-1}}
+@media(max-width:600px){body{display:block;height:auto}nav{flex-flow:row wrap;padding:8px}nav h1,nav footer{display:none}main{padding:16px}#message{position:sticky;bottom:12px;margin:0 16px}label,label.wide{grid-column:1/-1}}
 </style>
 </head>
 <body>
-<main>
-<h1>Claude-WSL <span id="version" class="dim"></span> <button type="button" class="small" id="check">检查更新</button></h1>
+<p id="moved" hidden>Claude-WSL 现在有自己的窗口了，请在新窗口里操作。<br>这个网页可以关掉。</p>
+<nav id="nav">
+  <h1>Claude-WSL</h1>
+  <button type="button" value="home">状态</button>
+  <button type="button" value="proxy">代理设置</button>
+  <button type="button" value="parts">安装内容</button>
+  <button type="button" value="care">维护</button>
+  <footer><span id="version" class="dim"></span><button type="button" class="small" id="check">检查更新</button></footer>
+</nav>
+<main id="main" data-page="home">
 
-<section id="news" hidden>
+<section data-on="home" id="news" hidden>
   <div class="head"><div><p id="newsText"></p><p class="dim" id="newsHint"></p></div><button type="button" class="main" id="newsGo"></button></div>
 </section>
 
-<section id="old" hidden>
+<section data-on="home" id="old" hidden>
   <div class="head"><div><p>找到了以前用的 Claude-WSL</p><p class="dim" id="oldText"></p></div><div class="actions"><button type="button" class="main" id="adopt">沿用旧版设置</button><button type="button" id="dropFirst">卸载旧版…</button></div></div>
 </section>
 
-<section aria-labelledby="verdict">
+<section data-on="home" aria-labelledby="verdict">
   <div class="head">
     <div aria-live="polite"><p id="verdict">正在读取状态…</p><p id="why" class="dim"></p></div>
     <div class="actions" id="netActions" hidden>
@@ -74,21 +87,22 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
       <button id="stop">全部停止</button>
     </div>
   </div>
+  <div class="actions gap" id="beginRow" hidden><button type="button" class="main" id="begin"></button></div>
   <div id="launch" class="launch" hidden></div>
   <details id="factsBox" hidden><summary>检测详情</summary><dl id="facts"></dl></details>
 </section>
 
-<section id="job" hidden aria-live="polite">
+<section data-on="home" id="job" hidden aria-live="polite">
   <h2 id="jobTitle"></h2><ul id="steps"></ul>
   <progress id="bar" max="100" hidden aria-label="下载进度"></progress>
   <p id="now" class="dim"></p>
   <details id="logBox" hidden><summary>查看详细记录</summary><pre id="log"></pre></details>
 </section>
 
-<section id="env" hidden><h2>先准备好这台电脑</h2><div id="envList"></div></section>
+<section data-on="home" id="env" hidden><h2>先准备好这台电脑</h2><div id="envList"></div></section>
 
 <form id="form" novalidate>
-<section>
+<section data-on="proxy">
   <h2>代理订阅</h2>
   <p class="dim">和 Clash Verge 里用的是同一种订阅链接，在机场网站上复制。</p>
   <div id="subEdit">
@@ -106,7 +120,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
     <div class="actions gap"><button type="button" id="add">添加节点</button></div>
   </details>
 </section>
-<section>
+<section data-on="proxy">
   <h2>固定 IP（最终出口）</h2>
   <p class="dim" id="route"></p>
   <label class="check"><input type="radio" name="exitKind" value="proxy" checked><span>我单独买了固定 IP 代理<small>例如静态住宅 IP，供应商会给地址、端口、用户名和密码。</small></span></label>
@@ -121,10 +135,11 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
   </div>
   <label class="gap" id="exitNodeRow" hidden>固定 IP 节点或策略组<select id="exitNode"></select></label>
   <label class="gap">最终出口 IP（网站看到的地址）<input name="egress" inputmode="decimal" autocomplete="off"></label>
-  <p class="dim">单独买的固定 IP，通常就是上面的代理地址。每 5 秒核对一次，实际出口与这里不一致会立即断网。</p>
+  <p class="dim">单独买的固定 IP，通常就是上面填的代理地址。每 5 秒核对一次，实际出口与这里不一致会立即断网。</p>
   <div class="actions gap" id="proxyActions" hidden><button class="main" id="apply">保存并应用</button></div>
+  <div class="actions gap" id="nextRow" hidden><button type="button" class="main" id="next">下一步：选择安装内容</button></div>
 </section>
-<section>
+<section data-on="parts">
   <h2>安装内容</h2>
   <p class="dim" id="partsHint"></p>
   <div id="parts"></div>
@@ -135,7 +150,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
     <button type="button" id="shortcut">创建桌面快捷方式</button>
   </div>
 </section>
-<section>
+<section data-on="care">
   <h2>维护</h2>
   <p class="dim">出错时点“生成诊断报告”。报告保存在“下载”文件夹，密码、订阅链接和公网 IP 会自动去掉，不会上传。</p>
   <div class="actions gap">
@@ -146,7 +161,6 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
     <button type="button" id="uninstall" class="danger" hidden>卸载…</button>
   </div>
 </section>
-<p id="message" role="status"></p>
 </form>
 
 <dialog id="ask" aria-labelledby="askTitle">
@@ -169,7 +183,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
     <p class="bad">Linux 里安装的程序和没有备份的文件会永久丢失，例如下载目录和数据库。</p>
     <label class="check"><input type="checkbox" id="dropOk">我已保存工作，可以删除 Linux 环境</label>
   </div>
-  <p class="dim">清单内的程序文件会放进回收站，已识别的代理设置会永久删除。清单外的文件会保留。请先关掉旧版的黑色窗口。</p>
+  <p class="dim">清单内的程序文件会放进回收站，已识别的代理设置会永久删除。清单外的文件会保留。请先关掉旧版。</p>
   <div class="actions end"><button type="button" id="dropNo">取消</button><button type="button" class="danger" id="dropYes">卸载旧版</button></div>
 </dialog>
 
@@ -182,6 +196,7 @@ dialog::backdrop{background:#0008}dialog p{margin:10px 0}
   <div class="actions end"><button type="button" id="removeNo">取消</button><button type="button" class="danger" id="removeYes" disabled>卸载</button></div>
 </dialog>
 </main>
+<p id="message" role="status"></p>
 
 <template id="nodeTpl">
 <div class="node">
@@ -215,6 +230,16 @@ const REASONS = {
   monitor_error: '守卫监控出错，点“恢复网络”重试。', preflight_error: '启动前检查出错，点“恢复网络”重试。',
 };
 // egressTouched: the field differs from the saved address, so the status must not replace it. egressTyped: by hand.
+const inWindow = Boolean(window.chrome?.webview);
+function go(page) {
+  if ($('main').dataset.page !== page) $('main').scrollTop = 0;
+  $('main').dataset.page = page;
+  for (const b of $('nav').querySelectorAll('[value]')) b.value === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+}
+for (const b of $('nav').querySelectorAll('[value]')) b.onclick = () => go(b.value);
+go('home');
+$('begin').onclick = () => go('proxy');
+$('next').onclick = () => go('parts');
 let busy = false, dead = false, egressTouched = false, egressTyped = false, lastServer = '', env = null, setupSeen = false, sub = null, wantedNode = '', wantedExit = '';
 
 async function api(name, data) {
@@ -237,11 +262,13 @@ function showStatus(s) {
   // Another version answers after an update.
   if (running !== undefined && running !== (s.version ?? null)) return location.reload();
   running = s.version ?? null;
+  // A tab that is still open from a version without its own window.
+  $('moved').hidden = !s.window || inWindow; $('nav').hidden = $('main').hidden = !$('moved').hidden;
   const g = s.guard, rows = [];
-  if (s.distro === 'missing') verdict('还没有安装', 'wait', '填好订阅和固定 IP，选择安装内容，然后点“开始安装”。');
-  else if (s.distro === 'busy') verdict('正在' + s.job.title, 'wait', '请保持这个页面和黑色窗口打开。');
-  else if (env?.unfinished) verdict('上次安装没有完成', 'wait', '核对下面的设置，再点“继续安装”，会从中断的地方接着装。');
-  else if (s.distro === 'stopped') verdict('未运行', 'wait', unknown() ? '没有找到安装记录。点下面的“更新或继续安装”。' : '点“恢复网络”启动并核验固定 IP。');
+  if (s.distro === 'missing') verdict('还没有安装', 'wait', '先填好订阅和固定 IP，再选择安装内容。');
+  else if (s.distro === 'busy') verdict('正在' + s.job.title, 'wait', '请保持这个窗口打开。');
+  else if (env?.unfinished) verdict('上次安装没有完成', 'wait', '核对设置后点“继续安装”，会从中断的地方接着装。');
+  else if (s.distro === 'stopped') verdict('未运行', 'wait', unknown() ? '没有找到安装记录。请到“安装内容”里点“更新或继续安装”。' : '点“恢复网络”启动并核验固定 IP。');
   else if (!g) verdict('无法读取守卫状态', 'bad', s.guardError || '');
   else if (s.protected) verdict('固定 IP 已生效', 'ok', '当前 IP：' + g.expectedIp);
   else verdict('网络已断开', 'bad', g.open ? '守卫监控未在运行，内核放行已过期。点“恢复网络”重试。'
@@ -267,7 +294,12 @@ function showStatus(s) {
   if (s.distro === 'busy') setupSeen = true;
   else if (setupSeen && !s.job?.running) { setupSeen = false; loadEnvironment(); loadConfig().catch(() => {}); }
 }
+// The status page shows the progress of everything else.
+const QUIET = ['读取订阅', '更新订阅', '创建桌面快捷方式'];
+let active = '';
 function showJob(job) {
+  const now = job?.running ? job.title : '';
+  if (now !== active) { if (inWindow) chrome.webview.postMessage(now); if (now && !QUIET.includes(now)) go('home'); active = now; }
   $('job').hidden = !job;
   if (!job) return;
   $('jobTitle').textContent = job.title + (job.running ? '：进行中' : job.ok ? '：完成' : '：失败');
@@ -281,7 +313,7 @@ function showJob(job) {
   $('bar').hidden = !job.running || job.percent == null;
   $('bar').value = job.percent ?? 0;
   const log = job.log || [];
-  $('now').textContent = job.running ? (log.length ? log.at(-1).replace(/^== /, '').slice(0, 160) : '') : job.ok ? '' : '看不懂原因？点最下面的“生成诊断报告”，再把报告发给帮你的人。';
+  $('now').textContent = job.running ? (log.length ? log.at(-1).replace(/^== /, '').slice(0, 160) : '') : job.ok ? '' : '看不懂原因？到“维护”里点“生成诊断报告”，再把报告发给帮你的人。';
   $('logBox').hidden = !log.length;
   if ($('logBox').open) $('log').textContent = log.join('\n');
 }
@@ -298,6 +330,8 @@ function buttons(s = last) {
   $('update').textContent = unfinished ? '继续安装' : unknown() ? '更新或继续安装' : '更新';
   $('update').className = unfinished ? 'main' : '';
   $('install').hidden = !missing;
+  $('beginRow').hidden = $('nextRow').hidden = !missing && !unfinished;
+  $('begin').textContent = unfinished ? '核对设置并继续' : '开始设置';
   $('start').disabled = $('apply').disabled = locked || !s.proxyBinary;
   $('close').disabled = $('stop').disabled = locked || s.distro !== 'running';
   $('install').disabled = $('update').disabled = $('reinstall').disabled = locked || !env || !ready();
@@ -369,7 +403,7 @@ $('subUrl').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('s
 $('subChange').onclick = () => { showSubscription(true); $('subUrl').focus(); };
 $('subRemove').onclick = () => { sub = null; wantedNode = wantedExit = ''; F.exitKind.value = 'proxy'; showSubscription(); say('已移除，保存后生效。', 'wait'); };
 $('subUpdate').onclick = async () => { const r = await act('subscription-update'); if (r) r.ok ? (await loadConfig(), say('节点已更新。', 'ok')) : say(r.steps.at(-1).detail, 'bad'); };
-for (const b of document.getElementsByName('exitKind')) b.onchange = () => { exitKind(); if (kind() === 'subscription' && !sub) say('请先在上面读取订阅。', 'wait'); else needNodes(); };
+for (const b of document.getElementsByName('exitKind')) b.onchange = () => { exitKind(); if (kind() === 'subscription' && !sub) say('请先读取订阅。', 'wait'); else needNodes(); };
 
 // ---- installation
 const ready = () => env.checks.every(c => c.ok || c.later);
@@ -433,8 +467,8 @@ async function setup(mode, extra = {}) {
   let proxy;
   if (mode !== 'update' || env.unfinished) { if (!await loaded() || !(proxy = input())) return; }
   const components = mode === 'reinstall' ? [...$('parts').querySelectorAll('input:checked')].map(b => b.value) : chosen();
-  if (await act('install', { mode, components, proxy, ...extra })) { setupSeen = true; scrollTo({ top: 0, behavior: 'smooth' }); }
-  else if (unknown()) await loadEnvironment(); // The distribution runs now and says that it is unfinished.
+  if (await act('install', { mode, components, proxy, ...extra })) { setupSeen = true; }
+  else { if (proxy) go('proxy'); if (unknown()) await loadEnvironment(); } // The distribution runs now and says that it is unfinished.
 }
 $('install').onclick = () => setup('install');
 $('update').onclick = () => { if (env.unfinished || confirm('更新会关闭 Claude-WSL 里正在运行的程序，请先保存工作。继续？')) setup('update'); };
@@ -470,7 +504,7 @@ $('adopt').onclick = async () => {
   const r = await act('adopt');
   if (!r) return;
   await loadConfig().catch(() => {}); await loadEnvironment();
-  r.ok ? say('已沿用旧版设置。确认一切正常后，可以点最下面的“卸载旧版”。', 'ok') : say('没有完成，请看上方的失败步骤。', 'bad');
+  r.ok ? say('已沿用旧版设置。确认一切正常后，可以到“维护”里点“卸载旧版”。', 'ok') : say('没有完成，请看上方的失败步骤。', 'bad');
 };
 $('drop').onclick = $('dropFirst').onclick = () => {
   const found = env.oldFolders;
@@ -487,7 +521,7 @@ $('dropFolder').oninput = $('dropLinux').onchange = $('dropOk').onchange = dropS
 $('dropNo').onclick = () => $('dropOld').close();
 $('dropYes').onclick = async () => {
   $('dropOld').close();
-  if (await act('remove-old', { confirm: true, folder: $('dropFolder').value, linux: $('dropLinux').checked, backup: $('dropBackup').checked })) { setupSeen = true; scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (await act('remove-old', { confirm: true, folder: $('dropFolder').value, linux: $('dropLinux').checked, backup: $('dropBackup').checked })) { setupSeen = true; }
 };
 $('uninstall').onclick = () => { $('removeOk').checked = false; $('removeBackup').checked = true; $('removeYes').disabled = true; $('remove').showModal(); };
 $('removeOk').onchange = () => { $('removeYes').disabled = !$('removeOk').checked; };
@@ -495,7 +529,7 @@ $('removeNo').onclick = () => $('remove').close();
 $('removeYes').onclick = async () => {
   $('remove').close();
   if (!await act('uninstall', { confirm: true, backup: $('removeBackup').checked })) return;
-  setupSeen = true; F.egress.value = ''; egressTouched = egressTyped = false; scrollTo({ top: 0, behavior: 'smooth' });
+  setupSeen = true; F.egress.value = ''; egressTouched = egressTyped = false;
 };
 $('shortcut').onclick = async () => { if ((await act('shortcut'))?.ok) say('桌面上已有“Claude-WSL”图标，以后双击它打开。', 'ok'); };
 $('reinstall').onclick = async () => { if (!await loaded() || !input()) return; $('askOk').checked = false; $('askYes').disabled = true; $('ask').showModal(); };
@@ -597,7 +631,7 @@ async function poll() {
   if (polling || dead || document.hidden) return;
   polling = true;
   try { showStatus(await api('status')); }
-  catch (e) { last = null; buttons(); verdict(dead ? '会话已失效' : '面板已退出', 'bad', dead ? e.message : '请重新双击 Claude-WSL。固定 IP 的保护不受影响。'); }
+  catch (e) { last = null; buttons(); verdict(dead ? '会话已失效' : '面板已退出', 'bad', dead ? e.message : '请关掉这个窗口，再重新打开 Claude-WSL。固定 IP 的保护不受影响。'); }
   finally { polling = false; }
 }
 async function act(name, data = {}) {
@@ -606,7 +640,7 @@ async function act(name, data = {}) {
   const timer = setInterval(poll, 1000);
   try {
     const r = await api(name, data);
-    if (r.steps) showJob(r);
+    if (r.steps) { showJob(r); if (!QUIET.includes(r.title)) go('home'); }
     return r;
   } catch (e) { say(e.message, 'bad'); }
   finally { clearInterval(timer); busy = false; buttons(); poll(); }
@@ -629,7 +663,7 @@ form.onsubmit = async e => {
   const r = await act('apply', d);
   if (!r) return;
   if (r.steps.some(s => s.name === '写入代理配置' && s.state === 'done')) { egressTouched = !r.ok; egressTyped &&= !r.ok; await loadConfig().catch(() => {}); }
-  r.ok ? say('已完成，详情见上方。', 'ok') : say('没有完成，请看上方的失败步骤。核验通过前不会放行网络。', 'bad');
+  r.ok ? say('已完成。', 'ok') : say('没有完成，请看上方的失败步骤。核验通过前不会放行网络。', 'bad');
 };
 loadConfig().catch(e => say(e.message, 'bad'));
 poll(); setInterval(() => { if (last?.job?.running) poll(); }, 1000); setInterval(poll, 5000);

@@ -96,6 +96,16 @@ jobs:
       - name: Update of the program itself
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File work\tests\Test-Update.ps1 ${{ github.repository }} ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Window of the control panel
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File work\tests\Test-Window.ps1 -Screenshot "%RUNNER_TEMP%\window.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: ${{ runner.temp }}/window*.png
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Command wrapper
         shell: cmd
         run: call Claude-WSL.cmd help

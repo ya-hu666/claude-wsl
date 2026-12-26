@@ -405,6 +405,7 @@ function Get-RemovalPlan([string]$Folder) {
         'launcher.lock','mihomo.exe','stderr.log','stdout.log','subscription.json','upstreams.json','node.json'
     $names = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'program-files.list') -Encoding UTF8)
     $names += 'Start-Claude-WSL.cmd','runtime/components.json','runtime/guest-version','runtime/old-folders.json','runtime/panel-jobs.json'
+    $names += 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll' | ForEach-Object { "runtime/window/$_" }
     $proxy = Join-Path $Folder 'runtime\proxy'
     if (Test-Path -LiteralPath $proxy -PathType Container) {
         Assert-PlainPath $proxy
@@ -468,7 +469,7 @@ function Connect-Workspace {
     }
     if ($Yes) { return $false }
     Write-Host "`n已打开控制面板。请填写代理，点“保存并应用”。核验通过后，这里会自动继续。" -ForegroundColor Cyan
-    Start-Process -FilePath node.exe -ArgumentList ('"' + (Join-Path $root 'panel/server.cjs') + '"')
+    & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Window.ps1') -Detach
     while (!(Test-GateOpen)) { Start-Sleep -Seconds 3 }
     $true
 }

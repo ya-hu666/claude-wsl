@@ -29,7 +29,7 @@ function guestDigest(root) {
   return hash.digest('hex');
 }
 
-function createPanel({ root, system, token = randomBytes(24).toString('hex'), restart = () => {} }) {
+function createPanel({ root, system, token = randomBytes(24).toString('hex'), restart = () => {}, windowed = () => false }) {
   let job = null;
   let pending = null; // A loaded subscription that is not saved yet.
   const version = readVersion(root);
@@ -50,10 +50,11 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
   }
 
   async function status() {
+    const window = windowed();
     // Asking a distribution would start it, possibly while setup is deleting it.
-    if (job?.running && job.setup) return { distro: 'busy', proxyBinary: true, protected: false, guard: null, job, version: version?.sha };
+    if (job?.running && job.setup) return { distro: 'busy', proxyBinary: true, protected: false, guard: null, job, window, version: version?.sha };
     const distro = await system.distro();
-    const result = { distro, proxyBinary: system.hasProxyBinary(root), protected: false, guard: null, job, version: version?.sha };
+    const result = { distro, proxyBinary: system.hasProxyBinary(root), protected: false, guard: null, job, window, version: version?.sha };
     if (distro !== 'running') return result;
     const r = await system.guardStatus();
     try {
@@ -176,7 +177,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
   }
   async function verifyExit() {
     const s = await status();
-    if (!s.protected) throw new Error('环境已装好，但固定 IP 没有通过核验。请检查上面的代理信息，点“保存并应用”，成功后再点“重新安装应用”。');
+    if (!s.protected) throw new Error('环境已装好，但固定 IP 没有通过核验。请检查“代理设置”，点“保存并应用”，成功后再点“重新安装应用”。');
   }
 
   const start = step => step('启动代理并核验出口 IP', async () => {
@@ -299,7 +300,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       const running = runJob('卸载', async (step, note) => {
         await runScript(onText => system.setup(root, ['-Uninstall', ...(backup ? [] : ['-NoBackup'])], onText));
         pending = null;
-        note('最后一步', `关掉黑色窗口，再删除这个文件夹：${root}\n如果之后其他 WSL 程序不能联网，请重启电脑。`);
+        note('最后一步', `关掉这个窗口，再删除这个文件夹：${root}\n如果之后其他 WSL 程序不能联网，请重启电脑。`);
       }, { setup: true, log: [], percent: null });
       running.catch(() => {});
       await Promise.race([running, new Promise(resolve => setTimeout(resolve, 50))]);
@@ -400,7 +401,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
         return res.end(fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replaceAll('__NONCE__', nonce));
       }
       if (!req.url.startsWith('/api/')) return send(404, { error: '不存在。' });
-      if (!authorized(req)) return send(401, { error: '会话已失效，请用终端里显示的完整地址重新打开。' });
+      if (!authorized(req)) return send(401, { error: '会话已失效，请重新打开 Claude-WSL。' });
       const name = req.url.slice(5);
       if (req.method === 'GET' && name === 'status') return send(200, await status());
       if (req.method === 'GET' && name === 'environment') return send(200, await environment());
@@ -411,10 +412,10 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
     } catch (e) {
       const known = e instanceof config.InputError ? 400 : e.status;
       if (!known) console.error(e.message);
-      if (!res.headersSent) send(known || 500, { error: known ? e.message : '内部错误，详见终端。' });
+      if (!res.headersSent) send(known || 500, { error: known ? e.message : '内部错误：' + e.message });
     }
   });
-  return { server, token };
+  return { server, token, busy: () => Boolean(job?.running) };
 }
 
 function listen(server, port) {
@@ -427,23 +428,47 @@ function listen(server, port) {
 async function main() {
   if (process.platform !== 'win32') throw new Error('请在 Windows 上双击 Claude-WSL.cmd');
   const system = require('./system.cjs');
+  const root = path.join(__dirname, '..');
   // Set by the previous version after an update, so that the open page keeps working.
   const [oldPort, oldToken] = (process.env.CLAUDE_WSL_PANEL || '').split(':');
   delete process.env.CLAUDE_WSL_PANEL;
-  const { server, token } = createPanel({ root: path.join(__dirname, '..'), system, ...(oldToken ? { token: oldToken } : {}),
+  // The process of the window. The panel ends with it. Without one, the page is in the browser.
+  let window = Number(process.env.CLAUDE_WSL_WINDOW) || 0, watch;
+  const { server, token, busy } = createPanel({ root, system, windowed: () => window > 0, ...(oldToken ? { token: oldToken } : {}),
     restart() {
       const { port } = server.address();
-      server.close(() => spawn(process.execPath, [__filename], { stdio: 'inherit', env: { ...process.env, CLAUDE_WSL_PANEL: `${port}:${token}` } })
+      clearInterval(watch);
+      server.close(() => spawn(process.execPath, [__filename], { stdio: 'inherit', windowsHide: true,
+        env: { ...process.env, CLAUDE_WSL_PANEL: `${port}:${token}`, CLAUDE_WSL_WINDOW: String(window || '') } })
         .on('exit', code => process.exit(code ?? 1)));
       server.closeAllConnections?.();
     } });
+  const follow = pid => {
+    window = pid;
+    watch = setInterval(() => {
+      try { process.kill(window, 0); } catch {
+        clearInterval(watch);
+        // A window that failed says so in its exit code, which may arrive a little later.
+        setTimeout(() => { if (!window) return; if (busy()) system.endTree(); process.exit(0); }, 500);
+      }
+    }, 1000);
+  };
   if (oldPort) {
     await listen(server, Number(oldPort));
-    console.log('\n程序已更新，界面会自动刷新。');
+    if (window) return follow(window);
+    // Versions before the window kept the page in the browser.
+    console.log('\n程序已更新，界面换成了独立窗口。关掉那个窗口后，这个窗口也会关闭。');
+    const child = system.openWindow(root, `http://127.0.0.1:${oldPort}/#${token}`);
+    const failed = () => { clearInterval(watch); window = 0; console.log('独立窗口没有打开，请继续在浏览器里使用。'); };
+    child.on('error', failed).on('exit', code => { if (code) failed(); });
+    if (child.pid) follow(child.pid);
     return;
   }
   await listen(server, 17890).catch(() => listen(server, 0));
   const url = `http://127.0.0.1:${server.address().port}/#${token}`;
+  if (window) { console.log(url); return follow(window); }  // Window.cs reads this line.
+  const reason = process.env.CLAUDE_WSL_WINDOW_ERROR;
+  if (reason) console.log(`独立窗口没有打开，先用浏览器代替。原因：${reason}\n`);
   console.log(`界面已在浏览器中打开。使用界面时请保留此窗口，用完可以关闭，不影响正在运行的 Claude。\n\n如果浏览器没有打开，请复制这个地址（只能在本机使用，请勿分享）：\n  ${url}`);
   system.openBrowser(url);
 }
