@@ -1,7 +1,8 @@
 name: Auto-merge maintainer PRs
 
 on:
-  pull_request_target:
+  # Only same-repository PRs need write access. Skip forks at the job gate.
+  pull_request:
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize, edited]
 
