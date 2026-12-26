@@ -1,4 +1,15 @@
-﻿# Prefer this engine's modules even when started from a PowerShell 7 terminal.
+﻿param([switch]$Detach)
+if ($Detach) {
+    $ErrorActionPreference = 'Stop'
+    # As in Window.ps1, create the child without a console from the outset.
+    $info = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+        ('-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"')
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $null = [Diagnostics.Process]::Start($info)
+    exit 0
+}
+# Prefer this engine's modules even when started from a PowerShell 7 terminal.
 if ($PSVersionTable.PSEdition -eq 'Desktop') {
     $native = Join-Path $PSHOME 'Modules'
     $env:PSModulePath = (@($native) + @($env:PSModulePath -split ';' | Where-Object { $_ -and $_ -ne $native })) -join ';'
@@ -110,6 +121,13 @@ function Show-TrialWindow([switch]$Initial) {
     return [TrialWindow]::Restore($Initial.IsPresent)
 }
 
+function Test-TrialWindowClose([string]$Stage, [int]$Code, [string]$Diagnostic) {
+    # Xephyr has no WM_DELETE_WINDOW handler. Closing its mapped window
+    # disconnects its X client with status 1. Keep the raw status in both logs.
+    return $Stage -eq 'Run' -and $Code -eq 74 -and
+        ($Diagnostic -split '\r?\n' -ccontains 'Xephyr exited unexpectedly after ready: exit code 1')
+}
+
 function Get-TrialToken {
     $ErrorActionPreference = 'Continue'
     $token = & wsl.exe -d Claude-WSL -u claude --exec /usr/bin/timeout 2 /usr/bin/head -c 34 /run/claude-workspace/input-method/trial-desktop/ready 2>$null
@@ -213,6 +231,10 @@ try {
                 }
             }
             "$Stage exit code $($child.ExitCode)" | Add-Content -LiteralPath $launchLog -Encoding utf8
+            if ($stderr.IsCompleted -and (Test-TrialWindowClose $Stage $child.ExitCode $stderr.Result)) {
+                'Xephyr window disconnected after ready. Closing without a dialog.' | Add-Content -LiteralPath $launchLog -Encoding utf8
+                return 0
+            }
             return $child.ExitCode
         } finally { $child.Dispose() }
     }

@@ -22,6 +22,16 @@ try {
         [TrialWindow]::Reachable([Drawing.Rectangle]::new(3472,100,880,900), $area) -or
         [TrialWindow]::Reachable([Drawing.Rectangle]::new(2570,-550,880,900), $area)) { throw 'Visibility' }
 
+    $closed = 'Xephyr exited unexpectedly after ready: exit code 1'
+    if (!(Test-TrialWindowClose Run 74 "WSLg warning`r`n$closed`r`n")) { throw 'Window close was treated as a crash' }
+    if ((Test-TrialWindowClose Init 74 $closed) -or (Test-TrialWindowClose Run 1 $closed) -or
+        (Test-TrialWindowClose Run 74 'Xephyr exited unexpectedly before ready: exit code 1') -or
+        (Test-TrialWindowClose Run 74 'Xfce session exited unexpectedly after ready: exit code 1') -or
+        (Test-TrialWindowClose Run 74 'Xephyr exited unexpectedly after ready: signal 15 (SIGTERM)') -or
+        (Test-TrialWindowClose Run 74 "${closed}7") -or (Test-TrialWindowClose Run 74 '')) {
+        throw 'Unexpected failure was suppressed'
+    }
+
     [void][IO.Directory]::CreateDirectory($copy)
     $list = Get-Content -LiteralPath (Join-Path $root 'outputs/program-files.list')
     foreach ($file in $list) {
