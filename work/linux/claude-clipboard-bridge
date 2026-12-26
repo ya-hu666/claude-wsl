@@ -50,6 +50,7 @@ class Bridge:
         self.input = bytearray()
         self.discard = False
         self.enabled = False
+        self.share_files = False
         self.receiver = None
         self.clipboard.connect('owner-change', self.changed)
         os.set_blocking(sys.stdin.fileno(), False)
@@ -99,6 +100,7 @@ class Bridge:
             except OSError:
                 return self.stop()
         self.enabled = True
+        self.share_files = message.get('files') is True
         self.fingerprint = None
         if kind == 'init':
             self.revision = revision
@@ -177,12 +179,42 @@ class Bridge:
         if not self.current(token):
             return
         names = {atom.name() for atom in targets or []}
-        if control and 'image/png' in names:
+        # Thunar and xfdesktop also advertise text. Taking ownership of that
+        # text would destroy the original X11 file selection and cut intent.
+        if 'x-special/gnome-copied-files' in names:
+            if self.share_files:
+                clipboard.request_contents(Gdk.Atom.intern('x-special/gnome-copied-files', False),
+                                           self.files, token)
+        elif control and 'image/png' in names:
             self.request_png(clipboard, token, 0)
         elif any(name.startswith('image/') for name in names):
             clipboard.request_image(self.image, token)
         elif names.intersection({'UTF8_STRING', 'TEXT', 'STRING', 'text/plain', 'text/plain;charset=utf-8'}):
             clipboard.request_text(self.text, token)
+
+    def files(self, clipboard, selection, token):
+        if not self.current(token) or not 0 < selection.get_length() <= 4 * 1024 * 1024:
+            return
+        try:
+            action, *uris = selection.get_data().decode('utf-8').splitlines()
+            if action not in ('copy', 'cut') or not 0 < len(uris) <= 4096:
+                return
+            home = Path.home()
+            paths = []
+            for uri in uris:
+                if '\0' in uri:
+                    return
+                name, host = GLib.filename_from_uri(uri)
+                path = Path(name)
+                relative = path.relative_to(home)
+                if (host or not relative.parts or '..' in relative.parts or path.resolve(strict=True) != path
+                        or not (path.is_file() or path.is_dir())):
+                    return
+                paths.append(str(relative))
+        except (ValueError, OSError, RuntimeError, GLib.Error):
+            return
+        self.fingerprint = None
+        self.send({'kind': 'files', 'paths': paths, 'base': token[1]})
 
     def request_png(self, clipboard, token, attempt):
         if not self.current(token):

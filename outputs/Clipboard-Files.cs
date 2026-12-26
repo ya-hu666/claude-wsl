@@ -481,6 +481,7 @@ namespace ClaudeFilePaste
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
         const int Paste = 311, TerminalPaste = 312, Fallback = 313;
+        static readonly uint XfceFiles = (uint)DataFormats.GetFormat("Claude-WSL.XfceFiles").Id;
         readonly string gateway, mode, token;
         readonly Thread thread;
         readonly Timer timer = new Timer();
@@ -621,7 +622,8 @@ namespace ClaudeFilePaste
             if (tray.Visible && DateTime.UtcNow >= hide) tray.Visible = false;
             if (window != IntPtr.Zero && Active()) return;
             Disarm();
-            if (!Shell.IsClipboardFormatAvailable(15)) return; // CF_HDROP
+            // Keep Ctrl+V local in Xfce when the bridge published its own CF_HDROP.
+            if (!Shell.IsClipboardFormatAvailable(15) || Shell.IsClipboardFormatAvailable(XfceFiles)) return;
             IntPtr h = GetForegroundWindow();
             string caption = Title(h);
             if (!Matches(mode, token, Shell.Owner(h), caption)) return;
