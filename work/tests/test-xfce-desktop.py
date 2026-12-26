@@ -266,6 +266,49 @@ def clipboard():
                     raise AssertionError(errors)
 
 
+def keyring(root):
+    # Only use the private dbus-run-session and temporary HOME created below.
+    from gi.repository import Gio, GLib
+    helper = module('claude-unlock-keyring')
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def call(interface, method, signature, *values, path=helper.ROOT):
+        return bus.call_sync('org.freedesktop.secrets', path, interface, method, GLib.Variant(signature, values),
+                             None, Gio.DBusCallFlags.NONE, 3000, None).unpack()
+
+    assert Path.home() == root and (root / 'display.sock').is_socket()
+    assert not (root / '.local/share/keyrings').exists()
+    password = 'test-密钥🔑'.encode()
+    assert not helper.unlock(password)  # Missing default must stay missing.
+    _, session = call(helper.SERVICE, 'OpenSession', '(sv)', 'plain', GLib.Variant('s', ''))
+    collection, = call(helper.INTERNAL, 'CreateWithMasterPassword', '(a{sv}(oayays))',
+                       {'org.freedesktop.Secret.Collection.Label': GLib.Variant('s', 'Fixture')},
+                       (session, b'', password, 'text/plain'))
+    call(helper.SERVICE, 'SetAlias', '(so)', 'default', collection)
+    call(helper.SERVICE, 'Lock', '(ao)', [collection])
+
+    def locked():
+        return call('org.freedesktop.DBus.Properties', 'Get', '(ss)', 'org.freedesktop.Secret.Collection',
+                    'Locked', path=collection)[0]
+
+    # Exercise both entry points with the fixture namespace and private bus.
+    binary = root / 'unlock'
+    binary.write_text((LINUX / 'claude-unlock-keyring').read_text()
+                      .replace('/run/claude-workspace', str(root))
+                      .replace('/usr/local/bin/claude-input-method', '/usr/bin/true'))
+    binary.chmod(0o700)
+    def attempt(value, *args):
+        result = subprocess.run([binary, *args], input=value, capture_output=True, timeout=8)
+        assert value not in result.stderr + result.stdout
+        return result.returncode
+
+    assert locked() and attempt(b'wrong') != 0 and locked()
+    assert attempt(password) == 0 and not locked()
+    call(helper.SERVICE, 'Lock', '(ao)', [collection])
+    assert locked() and attempt(password, '--standalone') == 0 and not locked()
+    assert helper.unlock(password) and not locked()
+
+
 def test(root):
     import gi
     gi.require_version('Gtk', '3.0')
@@ -276,8 +319,9 @@ def test(root):
     installation(root)
     icons(root)
     routing(root)
+    keyring(root)
     clipboard()
-    print('Xfce GTK, routing and clipboard checks passed')
+    print('Xfce GTK, routing, keyring and clipboard checks passed')
 
 
 def main():

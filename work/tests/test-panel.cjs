@@ -385,8 +385,8 @@ test('uninstalling needs a confirmation and an explicit choice about the backup'
 test('windows whose result has to be read stay open', async t => {
   const seen = [];
   const f = await fixture(t, { open: (root, name, hold) => seen.push([name, hold]) });
-  for (const name of ['code', 'import-files', 'paste', 'export', 'diagnose']) await f.request('/api/open', { name });
-  assert.deepEqual(seen, [['code', false], ['import-files', true], ['paste', true], ['export', true], ['diagnose', true]]);
+  for (const name of ['code', 'import-files', 'paste', 'export', 'diagnose', 'keyring']) await f.request('/api/open', { name });
+  assert.deepEqual(seen, [['code', false], ['import-files', true], ['paste', true], ['export', true], ['diagnose', true], ['keyring', true]]);
 });
 
 test('applications are updated from the page, one operation at a time', async t => {

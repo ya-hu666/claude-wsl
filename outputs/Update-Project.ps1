@@ -43,6 +43,12 @@ try {
             'work/linux/claude-clipboard-bridge' = '--attach'
         }
         '窗口尺寸调整' = @{'outputs/Start-Trial-Desktop.ps1' = 'CLAUDE_TRIAL_SIZE'}
+        '密钥环自动解锁' = [ordered]@{
+            'outputs/Keyring.ps1' = 'Write-KeyringPassword'
+            'outputs/Clipboard-Bridge.cs' = 'keyring-v1'
+            'work/linux/claude-trial-desktop' = 'keyring-v1'
+            'work/linux/claude-trial-session' = 'claude-unlock-keyring'
+        }
         '桌面图标管理' = @{'work/rebuild/guest/deploy.py' = 'prepare_desktop_icons'}
         'Xfce 会话保护' = [ordered]@{
             'work/linux/claude-trial-desktop' = 'xfce-status'
@@ -80,12 +86,12 @@ try {
         $manifest = [IO.File]::ReadAllText((Join-Path $source 'work/rebuild/guest/files.json')) | ConvertFrom-Json
     } catch { throw "${cancel}无法解析安装清单 work/rebuild/guest/files.json。" }
     $program = [IO.File]::ReadAllLines((Join-Path $source 'outputs/program-files.list'))
-    foreach ($name in 'outputs/Clipboard-Files.cs','outputs/Clipboard-Files.ps1') {
+    foreach ($name in 'outputs/Clipboard-Files.cs','outputs/Clipboard-Files.ps1','outputs/Keyring.ps1') {
         if ($name -cnotin $program) { $issues += "程序清单缺少 $name" }
     }
     foreach ($name in 'claude-clipboard-files','claude-clipboard-target','claude-clipboard-terminal',
             'claude-trial-desktop','claude-trial-session','claude-clipboard-bridge','claude_trial_launch.py',
-            'claude-trial-app','claude-browser','claude-desktop-isolated','claude-open-file','claude-files',
+            'claude-trial-app','claude-browser','claude-desktop-isolated','claude-unlock-keyring','claude-open-file','claude-files',
             'claude-restore-icons','claude-restore-icons.desktop','icon-trial-terminal.desktop','icon-trial-files.desktop',
             'icon-trial-claude.desktop','icon-trial-firefox.desktop') {
         $rows = @($manifest | Where-Object { $_.source -ceq $name })

@@ -16,6 +16,7 @@ outputs/Download-Proxy.cjs
 outputs/Download.ps1
 outputs/Forward-Port.cjs
 outputs/Import-to-WSL.ps1
+outputs/Keyring.ps1
 outputs/Manage-Projects.ps1
 outputs/Native-Process.ps1
 outputs/Prepare-Isolated-SSH.ps1
@@ -73,6 +74,7 @@ work/linux/claude-code-collaboration.md
 work/linux/claude-code-url-handler.desktop
 work/linux/claude-desktop-archive-keyring.asc
 work/linux/claude-desktop-isolated
+work/linux/claude-unlock-keyring
 work/linux/claude-desktop.desktop
 work/linux/claude-desktop.list
 work/linux/claude-egress-guard

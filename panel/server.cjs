@@ -199,7 +199,7 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       if (distro !== 'running') return { windows, session: 'stopped' };
       const rows = JSON.parse(fs.readFileSync(path.join(root, 'work/rebuild/guest/files.json'), 'utf8'))
         .filter(r => r.path.startsWith('/usr/local/share/claude-trial/') ||
-          /^(claude-trial-(desktop|session|app)|claude_trial_launch\.py|claude-restore-icons|claude-clipboard-bridge|claude-browser|claude-files|claude-desktop-isolated|claude-open-file)$/.test(r.source));
+          /^(claude-trial-(desktop|session|app)|claude_trial_launch\.py|claude-restore-icons|claude-clipboard-bridge|claude-browser|claude-files|claude-desktop-isolated|claude-unlock-keyring|claude-open-file)$/.test(r.source));
       if (!rows.length) return { windows, session: 'unknown' };
       const report = await system.xfce(rows.map(r => r.path));
       const [state, ...hashes] = report.out.split(/\r?\n/);
@@ -401,11 +401,11 @@ function createPanel({ root, system, token = randomBytes(24).toString('hex'), re
       return { ...result, ...found };
     },
     open: async ({ name, center }) => {
-      if (!['code', 'desktop', 'browser', 'files', 'trial', 'import-files', 'import-folder', 'import-project', 'paste', 'export', 'diagnose'].includes(name)) throw new config.InputError('请求格式不正确。');
+      if (!['code', 'desktop', 'browser', 'files', 'trial', 'import-files', 'import-folder', 'import-project', 'paste', 'export', 'diagnose', 'keyring'].includes(name)) throw new config.InputError('请求格式不正确。');
       // The result of these is only shown in their window.
       const point = name === 'trial' && Array.isArray(center) && center.length === 2 &&
         center.every(n => Number.isInteger(n) && Math.abs(n) < 100000) ? center.join(',') : null;
-      system.open(root, name, name.startsWith('import-') || ['paste', 'export', 'diagnose'].includes(name), point);
+      system.open(root, name, name.startsWith('import-') || ['paste', 'export', 'diagnose', 'keyring'].includes(name), point);
       return { ok: true };
     },
     'update-check': () => checkUpdate(true),

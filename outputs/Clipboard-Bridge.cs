@@ -22,6 +22,7 @@ public static class ClaudeClipboardBridge
     static uint sequence;
     static bool ready;
     static StreamWriter log;
+    public static Action<Stream> Unlock;
 
     static void Log(string text) { log.WriteLine(DateTime.Now.ToString("s") + " " + text); log.Flush(); }
     static string Hash(string kind, byte[] data)
@@ -176,6 +177,13 @@ public static class ClaudeClipboardBridge
                 {
                     message = Json.DeserializeObject(line) as Dictionary<string, object>;
                     kind = (string)message["kind"];
+                    // Only a new trial supervisor can request the one-shot pipe.
+                    // Legacy, remote and clipboard attachment peers never receive it.
+                    if (offer && !ready && kind == "keyring-v1" && Unlock != null)
+                    {
+                        try { Unlock(peer.StandardInput.BaseStream); }
+                        finally { Unlock = null; peer.StandardInput.Close(); }
+                    }
                     if (offer && !ready && kind == "unavailable")
                     {
                         NotifyPaused();
@@ -286,7 +294,8 @@ public static class ClaudeClipboardBridge
         notified = false;
         string size = Environment.GetEnvironmentVariable("CLAUDE_TRIAL_SIZE") ?? "";
         string geometry = Regex.IsMatch(size, @"\A[0-9]{3,4}x[0-9]{3,4}\z") ? "CLAUDE_TRIAL_SIZE=" + size + " " : "";
-        string command = trial ? geometry + "CLAUDE_CLIPBOARD_MODE=attach-v1 /usr/local/bin/claude-trial-desktop"
+        string keyring = Unlock == null ? "" : "CLAUDE_KEYRING_STDIN=1 ";
+        string command = trial ? geometry + keyring + "CLAUDE_CLIPBOARD_MODE=attach-v1 /usr/local/bin/claude-trial-desktop"
             : "CLAUDE_LOCAL_GEOMETRY=" + resolution + " /usr/local/bin/claude-remote-session --local";
         using (log = new StreamWriter(logPath, true, Encoding.UTF8))
         using (var peer = Start(gateway, command))

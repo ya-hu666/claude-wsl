@@ -8,6 +8,13 @@ Add-Type -AssemblyName System.Web.Extensions
 $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Clipboard-Bridge.cs') -Raw
 Add-Type -TypeDefinition $source -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions
 . (Join-Path $PSScriptRoot 'Clipboard-Files.ps1')
+if ($Backend -eq 'Trial') {
+    . (Join-Path $PSScriptRoot 'Keyring.ps1')
+    if ([IO.File]::Exists((Get-KeyringPath))) {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+        [ClaudeClipboardBridge]::Unlock = [Action[IO.Stream]]{ param($stream) Write-KeyringPassword $stream }
+    }
+}
 $filePaste = Start-FilePasteHost $Gateway $Backend
 try {
     exit [ClaudeClipboardBridge]::Run($Gateway, (Join-Path $PSScriptRoot ('clipboard-bridge-' + $Backend.ToLowerInvariant() + '-' + $PID + '.log')), $Backend, $Resolution)

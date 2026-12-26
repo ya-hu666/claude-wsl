@@ -25,7 +25,7 @@ public static class TrialWindow {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr w);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out int pid);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint msg, IntPtr command, IntPtr arg);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
     [DllImport("user32.dll")] static extern bool FlashWindow(IntPtr w, bool invert);
     public static bool MatchesTitle(string title) {
@@ -86,12 +86,13 @@ public static class TrialWindow {
             if (IsIconic(w) || !IsWindowVisible(w)) return true;
             var box = ReadBox(w);
             if (box.IsEmpty) return true;
-            if (!IsZoomed(w) && (initial || !Visible(box))) {
-                var area = WorkArea();
-                int width = Math.Min(area.Width, box.Width), height = Math.Min(area.Height, box.Height);
-                if (!SetWindowPos(w, IntPtr.Zero, area.Left + (area.Width - width) / 2,
-                    area.Top + (area.Height - height) / 2, width, height, 0x4014)) return true;
-                for (int i = 0; i < 10 && !Visible(ReadBox(w)); i++) Thread.Sleep(25);
+            // Moving only the Windows RAIL surface leaves WSLg hit testing at
+            // the old origin (microsoft/wslg#324). Let WSLg place new windows.
+            if (!Visible(box)) {
+                if (initial || IsZoomed(w)) return true;
+                // Ask the client to maximize through its normal system menu.
+                if (!PostMessage(w, 0x0112, new IntPtr(0xF030), IntPtr.Zero)) return true;
+                for (int i = 0; i < 20 && !Visible(ReadBox(w)); i++) Thread.Sleep(25);
                 if (!Visible(ReadBox(w))) return true;
             }
             if (!SetForegroundWindow(w)) FlashWindow(w, true);

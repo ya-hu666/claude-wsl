@@ -33,6 +33,7 @@
   {"component": "core", "source": "maven-settings.xml", "path": "/home/claude/.m2/settings.xml", "owner": "claude", "group": "claude", "mode": "600"},
   {"component": "core", "source": "gradle.properties", "path": "/home/claude/.gradle/gradle.properties", "owner": "claude", "group": "claude", "mode": "600"},
   {"component": "gui", "source": "claude-desktop-isolated", "path": "/usr/local/bin/claude-desktop", "owner": "root", "group": "root", "mode": "755"},
+  {"component": "gui", "source": "claude-unlock-keyring", "path": "/usr/local/libexec/claude-unlock-keyring", "owner": "root", "group": "root", "mode": "755"},
   {"component": "gui", "source": "claude-input-method", "path": "/usr/local/bin/claude-input-method", "owner": "root", "group": "root", "mode": "755"},
   {"component": "gui", "source": "register-file-handlers", "path": "/usr/local/bin/claude-register-file-handlers", "owner": "root", "group": "root", "mode": "755"},
   {"component": "gui", "source": "claude-input-method-settings", "path": "/usr/local/bin/claude-input-method-settings", "owner": "root", "group": "root", "mode": "755"},

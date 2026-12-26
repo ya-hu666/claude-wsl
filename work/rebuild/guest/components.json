@@ -50,6 +50,7 @@
       "libdbus-glib-1-2",
       "libgtk-3-0t64",
       "libnss3",
+      "libsecret-1-0",
       "libxss1",
       "libxt6t64",
       "libxtst6",
