@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('Shell','Claude','Login','Browser','Init','Run','Stop','UpdateDesktop','InstallApps','Status')]
+    [ValidateSet('Shell','Claude','Login','Browser','Init','Run','Stop','UpdateDesktop','InstallApps','Status','Offline')]
     [string]$Mode = 'Shell',
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Command
@@ -125,6 +125,14 @@ if ($Mode -eq 'Status') {
     $running = @(& wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
     if ($running -notcontains 'Claude-WSL') { Write-Output ('Claude-WSL ' + [char]0x672A + [char]0x8FD0 + [char]0x884C); exit 0 }
     & wsl.exe -d Claude-WSL -u root --exec /usr/local/sbin/claude-egress-guard explain
+    exit $LASTEXITCODE
+}
+if ($Mode -eq 'Offline') {
+    # For tasks in tmux. Needs neither the proxy nor a verified exit, and does not open the network.
+    $running = @(& wsl.exe --list --running --quiet | ForEach-Object { $_.Trim() })
+    if ($running -notcontains 'Claude-WSL') { throw 'Claude-WSL 没有在运行，所以没有可以接回的任务。' }
+    Write-Host '这个窗口不会恢复网络。运行 tmux ls 查看任务，tmux attach 接回，exit 退出。'
+    & wsl.exe -d Claude-WSL -u root --exec /usr/local/sbin/claude-workspace offline
     exit $LASTEXITCODE
 }
 if ($Mode -eq 'Claude' -and $env:CLAUDE_WSL_ARGS) {

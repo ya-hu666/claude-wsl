@@ -4,14 +4,24 @@ set -euo pipefail
 namespace=claude-work
 state=/run/claude-workspace
 config=/etc/claude-workspace
-action=${1:?Expected init, run, shell, browser or admin}
-gateway=${2:?Expected Windows WSL gateway IPv4}
-shift 2
-python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$gateway"
-/usr/local/sbin/claude-egress-guard ensure "$gateway" >/dev/null || {
-    /usr/local/sbin/claude-egress-guard explain start >&2
-    exit 1
-}
+action=${1:?Expected init, run, shell, offline, browser or admin}
+if [[ "$action" == offline ]]; then
+    # A shell for sessions that still run. It checks nothing and leaves the gate as it is.
+    shift
+    if [[ ! -e "/run/netns/$namespace" || "$(stat -f -c %T "/run/netns/$namespace")" != nsfs ]] ||
+       ! nft list table inet claude_egress >/dev/null 2>&1; then
+        printf 'Claude-WSL 启动后还没有联过网，所以没有正在运行的任务。\n' >&2
+        exit 1
+    fi
+else
+    gateway=${2:?Expected Windows WSL gateway IPv4}
+    shift 2
+    python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$gateway"
+    /usr/local/sbin/claude-egress-guard ensure "$gateway" >/dev/null || {
+        /usr/local/sbin/claude-egress-guard explain start >&2
+        exit 1
+    }
+fi
 install -d -m 0750 -o root -g claude "$state"
 install -d -m 0700 -o claude -g claude "$state/input-method"
 exec 9>"$state/manager.lock"
@@ -56,6 +66,7 @@ ip netns exec "$namespace" nft list table inet claude_workspace >/dev/null
 ip netns exec "$namespace" readlink /proc/self/ns/net >"$state/netns-id"
 chmod 0644 "$state/netns-id"
 
+if [[ "$action" != offline ]]; then
 if [[ -r "$state/gateway" && "$(cat "$state/gateway")" != "$gateway" ]]; then
     if alive host-relay 'UNIX-LISTEN:/run/claude-workspace/proxy.sock'; then kill "$(cat "$state/host-relay.pid")"; fi
 fi
@@ -104,6 +115,7 @@ alive host-relay 'UNIX-LISTEN:/run/claude-workspace/proxy.sock' &&
     alive dnscrypt '/etc/claude-workspace/dnscrypt-proxy.toml'
 ip netns exec "$namespace" ss -lnt | grep -q '127.0.0.1:3128'
 ip netns exec "$namespace" ss -lnu | grep -q '127.0.0.1:53'
+fi
 flock -u 9
 exec 9>&-
 
@@ -115,9 +127,9 @@ case "$action" in
         exec ip netns exec "$namespace" /bin/bash -c \
             'source /etc/claude-workspace/profile.sh; exec "$@"' admin "$@"
         ;;
-    run|shell|browser)
+    run|shell|offline|browser)
         # The status of the last typed command is not a failure of the shell.
-        if [[ "$action" == shell ]]; then set -- /bin/bash -c '/bin/bash --login "$@"; exit 0' shell "$@"; fi
+        if [[ "$action" == shell || "$action" == offline ]]; then set -- /bin/bash -c '/bin/bash --login "$@"; exit 0' shell "$@"; fi
         if [[ "$action" == browser ]]; then set -- /usr/local/bin/claude-browser "$@"; fi
         needed=$1
         case "$1" in

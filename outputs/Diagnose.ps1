@@ -658,12 +658,13 @@ for line in open('/run/claude-egress-guard/monitor.log', errors='replace'):
         recovered += 1
     if entry.get('event') != 'egress_check_failed':
         continue
-    rounds += 1
+    times = entry.get('repeated', 1)  # The monitor counts repeats instead of writing them all.
+    rounds += times
     bad = [p for p in entry.get('probes', []) if not p.get('ok')]
     if len(bad) == 1 and not bad[0].get('ip'):
-        single += 1
+        single += times
     for p in bad:
-        errors[(p.get('endpoint', '?'), p.get('error', '?'))] += 1
+        errors[(p.get('endpoint', '?'), p.get('error', '?'))] += times
 print(f'rounds={rounds}\nsingle={single}\nrecovered={recovered}')
 for (site, error), count in errors.most_common(12):
     print(f'error={site} {error} {count}')
@@ -721,7 +722,7 @@ function Format-Guest([string]$Text) {
         $facts['GuardOpen'] = [bool]$status.open
         $facts['GuardReason'] = [string]$status.reason
         $reasons = @{verified='核验通过'; manual_close='手动断网'; egress_check_failed='核验没有通过'; boot_or_policy_change='刚启动，还没有核验'; exit_changed='固定 IP 刚更换'; check_unanswered='一次检测没有响应'
-            recovery_checks_pending='正在复核'; manual_resume_required='等待手动恢复'; monitor_error='守卫出错'; preflight_error='启动检测出错'; invalid_proxy_configuration='代理没有启动成功'}
+            recovery_checks_pending='正在复核'; manual_resume_required='等待手动恢复'; monitor_error='守卫出错'; route_missing='WSL 没有默认路由'; preflight_error='启动检测出错'; invalid_proxy_configuration='代理没有启动成功'}
         if ($reasons[[string]$status.reason]) { $facts['GuardReason'] = $reasons[[string]$status.reason] }
         $guard.Add("出口：$(if ($status.open) { '放行' } else { '断开' })，原因 $($facts['GuardReason'])（$($status.reason)），监视进程在运行：$(if ($status.monitor_alive) { '是' } else { '否' })，内核放行记录：$(if ([string]$status.kernel_lease -match 'elements\s*=') { '有' } else { '没有' })")
         $guard.Add("预期出口 IP：$($status.expected_ip)，网关 $($status.gateway)")

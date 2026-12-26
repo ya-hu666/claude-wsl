@@ -119,6 +119,100 @@ test('concurrent changes are refused', async t => {
   assert.equal((await first).json().ok, true);
 });
 
+test('the network can be closed during a download and stays closed', async t => {
+  let say, release;
+  const f = await fixture(t, { updateApps: (root, onText) => new Promise(r => { say = onText; release = () => r(ok); }) });
+  await f.request('/api/update-apps', {});
+  assert.equal((await f.request('/api/close', {})).json().ok, true);
+  assert.deepEqual(f.calls, ['close']);
+  say('== 下载并安装更新\n');
+  assert.deepEqual(f.calls, ['close', 'close'], 'the script verified the network after the first one');
+  assert.equal((await f.request('/api/stop', {})).status, 409, 'packages may be half installed');
+  await f.request('/api/close', {});
+  release();
+  await settled(f);
+  assert.equal(f.calls.length, 3, 'somebody may have opened the network again on purpose');
+  const failing = await fixture(t, { closeGate: async () => ({ code: 1, out: '', err: 'nope' }), updateApps: () => new Promise(() => {}) });
+  await failing.request('/api/update-apps', {});
+  assert.match((await failing.request('/api/close', {})).text, /断网没有成功：nope/);
+});
+
+test('all windows share one read of the state, but never one from before a change', async t => {
+  let reads = 0;
+  const f = await fixture(t, { distro: async () => { reads++; await new Promise(r => setTimeout(r, 20)); return 'running'; } });
+  await Promise.all([1, 2, 3].map(() => f.request('/api/status')));
+  await f.request('/api/status');
+  assert.equal(reads, 1);
+  await f.request('/api/status?fresh');
+  assert.equal(reads, 2, 'a window that becomes visible');
+  await f.request('/api/start', {});
+  await f.request('/api/status');
+  assert.equal(reads, 3);
+});
+
+test('a WSL that does not answer is not a missing installation', async t => {
+  const { distro } = require('../../panel/system.cjs');
+  const late = { code: -1, out: '', err: '', timedOut: true }, none = { code: 4294967295, out: 'no distributions', err: '' };
+  const ask = (...answers) => distro(async () => answers.shift() ?? assert.fail('asked too often'));
+  assert.equal(await ask({ ...ok, out: 'Claude-WSL' }), 'running');
+  assert.equal(await ask(none, { ...ok, out: 'Ubuntu\r\nClaude-WSL' }), 'stopped');
+  assert.equal(await ask(none, { ...ok, out: 'Ubuntu' }), 'missing');
+  assert.equal(await ask(late), 'unknown');
+  assert.equal(await ask(none, late), 'unknown');
+  assert.equal(await ask(none, none, { code: 1, out: '', err: '' }), 'missing', 'WSL without distributions, or no WSL');
+  assert.equal(await ask(none, none, { ...ok, out: 'HKEY_CURRENT_USER\\...\\{1}\r\n    DistributionName    REG_SZ    Claude-WSL\r\n' }), 'unknown');
+
+  const f = await fixture(t, { distro: async () => 'unknown', guardStatus: () => assert.fail('asked'), setup: () => assert.fail('installed') });
+  assert.equal((await f.request('/api/status')).json().distro, 'unknown');
+  assert.equal((await f.request('/api/install', { mode: 'install', components: [], proxy: input() })).status, 503);
+  assert.equal((await f.request('/api/apply', input())).json().ok, false);
+  assert.deepEqual(f.calls, []);
+});
+
+// Plays mihomo: every "name:" of the file is a node.
+const reader = `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path'), dir = process.argv[3];
+const c = JSON.parse(fs.readFileSync(path.join(dir, 'config.yaml')));
+const proxies = [...fs.readFileSync(path.join(dir, 'nodes.yaml'), 'utf8').matchAll(/name: (\\w+)/g)].map(m => ({ name: m[1], type: 'Socks5' }));
+require('node:http').createServer((q, r) => r.end(JSON.stringify({ proxies }))).listen(c['external-controller'].split(':')[1], '127.0.0.1');`;
+
+test('every window saves the subscription that it shows', { skip: process.platform === 'win32' }, async t => {
+  let verge = '';
+  const f = await fixture(t, { proxyProgram: root => path.join(root, 'reader'), clashVergeConfig: () => verge });
+  const root = path.join(f.dir, '../..');
+  fs.writeFileSync(path.join(root, 'reader'), reader, { mode: 0o755 });
+  verge = path.join(root, 'verge.yaml');
+  const nodes = name => `proxies:\n  - {name: ${name}, type: socks5, server: 192.0.2.1, port: 1}\n`;
+  const load = async (name, node) => (await f.request('/api/subscription', { content: nodes(node), name })).json();
+  const save = id => f.request('/api/apply', { ...input(), nodes: [], subscription: { id, node: '' } });
+  const saved = async () => (await f.request('/api/config')).json().subscription;
+
+  const a = await load('1.yaml', 'A'), b = await load('2.yaml', 'B');
+  assert.deepEqual([a.ok, a.nodes[0].name, b.nodes[0].name], [true, 'A', 'B'], JSON.stringify(a));
+  assert.equal((await save(a.id)).json().ok, true);
+  const first = await saved();
+  assert.deepEqual([first.host, first.version], ['1.yaml', a.version], 'not what the other window loaded');
+  assert.equal((await save(b.id)).json().ok, true);
+  f.calls.length = 0;
+  const conflict = await save(first.id);
+  assert.equal(conflict.status, 400);
+  assert.match(conflict.text, /另一个窗口/);
+  assert.equal((await save()).status, 400);
+  assert.equal((await f.request('/api/subscription', { id: first.id })).status, 400);
+  assert.deepEqual(f.calls, [], 'the network was not touched');
+
+  // New nodes from the same source: the page gets them and may still save.
+  fs.writeFileSync(verge, nodes('old'));
+  await save((await f.request('/api/subscription', { verge: true })).json().id);
+  const before = await saved();
+  fs.writeFileSync(verge, nodes('new'));
+  const update = (await f.request('/api/subscription-update', {})).json();
+  const after = await saved();
+  assert.deepEqual([update.ok, update.nodes[0].name, update.version], [true, 'new', after.version]);
+  assert.deepEqual([after.id === before.id, after.version === before.version], [true, false]);
+  assert.equal((await save(before.id)).json().ok, true);
+});
+
 test('status trusts the kernel lease and does not boot a stopped distribution', async t => {
   const f = await fixture(t);
   assert.equal((await f.request('/api/status')).json().protected, true);
@@ -259,12 +353,12 @@ test('windows whose result has to be read stay open', async t => {
 
 test('applications are updated from the page, one operation at a time', async t => {
   let release;
-  const f = await fixture(t, { updateApps: (root, onText) => new Promise(r => { onText('Get:1 x\n'); release = () => r(ok); }) });
+  const f = await fixture(t, { updateApps: (root, onText) => new Promise(r => { onText('== 下载并安装更新\nGet:1 x\n'); release = () => r(ok); }) });
   const job = (await f.request('/api/update-apps', {})).json();
-  assert.equal(job.steps[0].name, '下载并安装更新');
+  assert.deepEqual(job.steps.map(s => s.name), ['启动并核验固定 IP', '下载并安装更新']);
   assert.equal((await f.request('/api/apps', {})).status, 409);
   release();
-  assert.deepEqual((await settled(f)).steps.map(s => s.state), ['done']);
+  assert.deepEqual((await settled(f)).steps.map(s => s.state), ['done', 'done']);
 });
 
 test('errors of Windows PowerShell are shown without the place in the script', async t => {

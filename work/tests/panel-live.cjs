@@ -66,11 +66,11 @@ async function main() {
   assert.deepEqual(loaded.nodes?.map(n => n.name), ['🇭🇰 香港 01', '🇯🇵 日本 (02)', '断线'], JSON.stringify(loaded));
   assert.deepEqual(loaded.groups, [{ name: '自动 Auto', type: 'fallback', count: 2 }]);
   const through = { ...config, nodes: [], exit: { ...config.exit, password: '' } };
-  await step('subscription, fastest node, fixed exit', 'apply', { ...through, subscription: { node: '' } });
-  await step('subscription, chosen node with a host name, fixed exit', 'apply', { ...through, subscription: { node: '🇯🇵 日本 (02)' } });
+  await step('subscription, fastest node, fixed exit', 'apply', { ...through, subscription: { id: loaded.id, node: '' } });
+  await step('subscription, chosen node with a host name, fixed exit', 'apply', { ...through, subscription: { id: loaded.id, node: '🇯🇵 日本 (02)' } });
   assert.doesNotMatch(JSON.stringify((await call('config')).body), /SECRET/);
-  await step('a node of the subscription is the fixed exit', 'apply', { ...through, subscription: { node: '' }, exit: { type: 'subscription', node: '🇭🇰 香港 01' } });
-  await step('a policy group is the fixed exit and skips a dead line', 'apply', { ...through, subscription: { node: '' }, exit: { type: 'subscription', node: '自动 Auto' } });
+  await step('a node of the subscription is the fixed exit', 'apply', { ...through, subscription: { id: loaded.id, node: '' }, exit: { type: 'subscription', node: '🇭🇰 香港 01' } });
+  await step('a policy group is the fixed exit and skips a dead line', 'apply', { ...through, subscription: { id: loaded.id, node: '' }, exit: { type: 'subscription', node: '自动 Auto' } });
   const info = path.join(__dirname, '../../runtime/proxy/subscription.json');
   const old = new Date(Date.now() - 48 * 3600 * 1000), before = requests;
   fs.utimesSync(info, old, old);

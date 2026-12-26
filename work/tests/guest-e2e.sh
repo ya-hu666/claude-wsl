@@ -76,8 +76,10 @@ if [[ "$part" == tools ]]; then workspace init >/dev/null; else
 echo '== guard'
 $guard boot
 expect 'closed after boot' False boot_or_policy_change False
+if claude-workspace offline -c true 2>/dev/null; then echo 'FAIL an offline shell without a workspace'; exit 1; fi
 workspace init >/dev/null
 expect 'opens after verification' True verified True
+workspace run tmux new-session -d -s job 'sleep 9999'
 workspace run claude-verify-network --offline >"$work/network.json" || true
 python3 - "$work/network.json" <<'PY'
 import json, sys
@@ -135,10 +137,53 @@ $guard close manual_close; sleep 12
 $guard explain | grep -q 手动断网; echo 'ok   the reason is explained'
 runuser -u claude -- claude-egress-line | grep -q 手动断网; echo 'ok   the status line explains it inside'
 expect 'stays closed after a manual close' False manual_close False
+$guard close manual_close
+workspace_session() { claude-workspace offline -c "$1"; }
+[[ "$(workspace_session 'readlink /proc/self/ns/net; id -un')" == "$(cat /run/claude-workspace/netns-id)"$'\nclaude' ]]
+if workspace_session 'curl -sS --max-time 8 https://api.ipify.org' >"$work/offline" 2>&1 && grep -q 8.8.8.8 "$work/offline"; then echo 'FAIL the offline shell has network'; exit 1; fi
+[[ "$(workspace_session 'tmux ls')" == job:* ]]; echo 'ok   a session can be reached without network'
+workspace_session 'tmux kill-session -t job'
+expect 'an offline shell leaves the network closed' False manual_close False
 echo 2.5 >"$work/delay"
 workspace init >/dev/null
 expect 'resumes on request through a slow exit' True verified True
 rm "$work/delay"
+
+echo '== the network goes away'
+route_away() { ip route del default; sleep 7; }
+route_back() { ip route add default via "$gateway"; }
+route_away
+expect 'closes without a default route' False route_missing False
+$guard explain | grep -q 默认路由
+runuser -u claude -- claude-egress-line | grep -q 默认路由
+route_back
+for _ in {1..60}; do sleep 0.2; if $guard status | grep -q recovery_checks_pending; then break; fi; done
+$guard explain | grep -q '不用操作'; echo 'ok   the recovery is announced'
+sleep 14
+expect 'reopens after the route is back' True verified True
+$guard close manual_close
+route_away; route_back; sleep 18
+expect 'a manual close survives a missing route' False manual_close False
+workspace init >/dev/null
+monitor=$(cat /run/claude-egress-guard/monitor.pid)
+sleep 1; kill -STOP "$monitor"; sleep 21  # Like a computer that sleeps.
+$guard explain | grep -q 正在重新核验
+runuser -u claude -- claude-egress-line | grep -q 正在重新核验; echo 'ok   a late check is not called a missing guard'
+kill -CONT "$monitor"; sleep 20
+expect 'reopens after sleeping' True verified True
+# A new monitor: the cases above use up the lines that one may write in an hour.
+kill "$monitor"
+workspace init >/dev/null
+log=/run/claude-egress-guard/monitor.log
+before=$(wc -l <"$log")
+written() { tail -n "+$((before + 1))" "$log"; }
+reply busy; sleep 30
+[[ "$(written | wc -l)" == 1 ]] || { echo 'FAIL the same failure is written again'; written; exit 1; }
+echo 'ok   the same failure is written once'
+reply 8.8.8.8; sleep 18
+expect 'reopens after the outage' True verified True
+[[ "$(written | grep -c '"repeated": ')" == 1 ]] || { echo 'FAIL repeats are not counted'; written; exit 1; }
+echo 'ok   repeats are counted'
 
 echo '== change the exit'
 $guard set-exit 9.9.9.9
