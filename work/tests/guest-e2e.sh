@@ -171,13 +171,19 @@ $guard explain | grep -q 正在重新核验
 runuser -u claude -- claude-egress-line | grep -q 正在重新核验; echo 'ok   a late check is not called a missing guard'
 kill -CONT "$monitor"; sleep 20
 expect 'reopens after sleeping' True verified True
-reply busy; sleep 45
-lines=$(grep -c '"probes": \[{' /run/claude-egress-guard/monitor.log)
-sleep 20
-[[ "$(grep -c '"probes": \[{' /run/claude-egress-guard/monitor.log)" == "$lines" ]]; echo 'ok   the same failure is written once'
+# A new monitor: the cases above use up the lines that one may write in an hour.
+kill "$monitor"
+workspace init >/dev/null
+log=/run/claude-egress-guard/monitor.log
+before=$(wc -l <"$log")
+written() { tail -n "+$((before + 1))" "$log"; }
+reply busy; sleep 30
+[[ "$(written | wc -l)" == 1 ]] || { echo 'FAIL the same failure is written again'; written; exit 1; }
+echo 'ok   the same failure is written once'
 reply 8.8.8.8; sleep 18
 expect 'reopens after the outage' True verified True
-tail -n 4 /run/claude-egress-guard/monitor.log | grep -q '"repeated": '; echo 'ok   repeats are counted'
+[[ "$(written | grep -c '"repeated": ')" == 1 ]] || { echo 'FAIL repeats are not counted'; written; exit 1; }
+echo 'ok   repeats are counted'
 
 echo '== change the exit'
 $guard set-exit 9.9.9.9
