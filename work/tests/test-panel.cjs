@@ -489,6 +489,18 @@ test('the download proxy uses the system proxy, then the node, and spares the fi
   assert.deepEqual([last(config), config.proxies.length], [['Pinned exit'], 1]);
 });
 
+test('the list of program files is complete', () => {
+  // Removing an old copy deletes only what is listed.
+  const { stdout } = spawnSync('git', ['ls-files', 'panel', 'outputs'], { cwd: project, encoding: 'utf8' });
+  const listed = fs.readFileSync(path.join(project, 'outputs/program-files.list'), 'utf8').split('\n');
+  assert.deepEqual(stdout.trim().split('\n').filter(f => !listed.includes(f)), []);
+});
+
+test('the page knows whether the panel has its own window', async t => {
+  const f = await fixture(t);
+  assert.equal((await f.request('/api/status')).json().window, false);
+});
+
 test('removing an old copy requires a choice when multiple folders exist', () => {
   const html = fs.readFileSync(path.join(project, 'panel/index.html'), 'utf8');
   const controls = {};

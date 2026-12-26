@@ -1,7 +1,7 @@
 // The only place that touches Windows and WSL. Arguments are arrays; no shell strings.
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const DISTRO = 'Claude-WSL';
 const GUARD = '/usr/local/sbin/claude-egress-guard';
@@ -96,6 +96,11 @@ module.exports = {
     return run(path.join(system32, 'icacls.exe'), [dir, '/inheritance:r', '/grant:r',
       '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', `*${sid}:(OI)(CI)F`]);
   },
+  // For a panel that already runs. Ends when the window is closed, with 1 when there was none.
+  openWindow: (root, url) => spawn(POWERSHELL, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(root, 'outputs', 'Window.ps1'), '-Url', url],
+    { stdio: 'ignore', windowsHide: true }),
+  // Also what the running job started, or it would go on without anybody seeing it.
+  endTree: () => spawnSync(path.join(system32, 'taskkill.exe'), ['/PID', String(process.pid), '/T', '/F'], { windowsHide: true }),
   openBrowser: url => spawn(path.join(system32, 'rundll32.exe'), ['url.dll,FileProtocolHandler', url],
     { stdio: 'ignore', windowsHide: true }).on('error', () => {}),
 };

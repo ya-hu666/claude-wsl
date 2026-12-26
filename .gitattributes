@@ -3,5 +3,6 @@
 *.cmd text eol=crlf
 *.gpg binary
 *.ico binary
+*.dll binary
 # Archives from GitHub carry their commit, which the update check compares.
 version.txt export-subst

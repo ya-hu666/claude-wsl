@@ -15,12 +15,14 @@ Claude Code / 浏览器 → 只有回环的网络空间 → 出口守卫 → 订
 全程不用命令行。你需要一台 x64 的 Windows 10 或 11 电脑、一个代理订阅链接（和 Clash Verge 用的一样），以及一个固定 IP。固定 IP 可以是单独买的 SOCKS5 或 HTTP 代理，也可以是订阅里的某个节点或策略组。
 
 1. 下载 **[Claude-WSL 压缩包](https://github.com/Claude-WSL2/claude-wsl/archive/refs/heads/main.zip)**，解压到一个长期保留的文件夹。
-2. 双击 **`Claude-WSL.cmd`**，浏览器会打开操作界面。如果 Windows 提示“已保护你的电脑”，点“更多信息”，再点“仍要运行”。
+2. 双击 **`Claude-WSL.cmd`**，操作界面会在一个独立窗口里打开。如果 Windows 提示“已保护你的电脑”，点“更多信息”，再点“仍要运行”。
 3. 粘贴**订阅链接**，点“读取订阅”。策略组是在 Clash Verge 里自己加的，就改点“从 Clash Verge 导入”。
 4. 把固定 IP 供应商给的信息粘贴到“快速填写”，核对最终出口 IP。
 5. 勾选要安装的内容，点“**开始安装**”。中途会请求管理员权限，请点“是”。
 
 其余自动完成：下载 Ubuntu、安装 Linux 环境、核验固定 IP、安装 Claude。装好后点“启动 Claude Code”，第一次使用需要登录。缺少 WSL 时，界面上会出现“自动安装 WSL”按钮。
+
+界面打开后不用另外保留黑色窗口。关掉界面不影响正在运行的 Claude，但会中断还没完成的安装。窗口用 Windows 自带的 Microsoft WebView2 显示，缺少时会自动安装；装不上时，界面改在浏览器里打开。
 
 安装时的下载先走 Windows 的“系统代理”，再试界面里填的节点，都不通才直接连接，中断后会接着下载。mihomo 要先下载好才能读取订阅，所以这一个文件只能走系统代理或直连。直连 GitHub 不通的话，请在开始前打开 Clash Verge 的“系统代理”。
 
@@ -30,6 +32,8 @@ Claude Code / 浏览器 → 只有回环的网络空间 → 出口守卫 → 订
 
 1. 点“**更新程序**”。界面会下载新版、替换程序文件并自动刷新。代理设置会保留，正在运行的 Claude 不受影响。
 2. 界面提示时，再点“**更新 Linux 环境**”。这一步会关闭 Claude-WSL 里正在运行的程序，请先保存工作。
+
+从浏览器版本更新后，新窗口会自动打开，原来的网页可以关掉。
 
 旧版没有这个按钮的，下载上面的压缩包，解压并**覆盖**原来的文件夹，双击 `Claude-WSL.cmd` 后点“更新”。解压到了新文件夹也没关系：打开新版，点“**沿用旧版设置**”，确认正常后再点“**卸载旧版**”。以后就能在界面里更新。
 
@@ -47,7 +51,7 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 
 **完整删除旧版**：在同一个窗口里勾选“**完整删除：连 Linux 环境一起删除**”。新版和旧版共用一个 Linux 环境，所以删除后，新版要重新点“**安装**”才能用，代理设置会保留。默认先备份个人文件，安装时自动恢复；没有备份的文件会永久丢失。
 
-**全部卸载**：点“**卸载**”。它会先备份个人文件（可以不备份），再删除 Linux 环境、代理设置、防火墙规则和桌面快捷方式。最后关掉黑色窗口，删除程序文件夹。备份会保留，以后重新安装时自动恢复；不需要的话，请自行删除 `%LOCALAPPDATA%\Claude-WSL-Backup`。
+**全部卸载**：点“**卸载**”。它会先备份个人文件（可以不备份），再删除 Linux 环境、代理设置、防火墙规则和桌面快捷方式。最后关掉窗口，删除程序文件夹。备份会保留，以后重新安装时自动恢复；不需要的话，请自行删除 `%LOCALAPPDATA%\Claude-WSL-Backup`。
 
 另外部署过远程 SSH 的，请先用管理员 PowerShell 运行 `Manage-Remote.ps1 -Action Uninstall`，见[主机说明](work/rebuild/host/README.md)。
 
@@ -117,7 +121,7 @@ Ubuntu 安全补丁、Node.js、Firefox 和 Claude Desktop 点“**更新应用�
 | 目录 | 内容 |
 | --- | --- |
 | `outputs/` | Windows 端脚本 |
-| `panel/` | 控制面板 |
+| `panel/` | 控制面板。`panel/webview2/` 是微软的 WebView2 组件，用来显示窗口 |
 | `runtime/` | 代理配置生成器。`runtime/proxy/` 存放本机凭据，不进入 Git |
 | `work/linux/` | Linux 端文件 |
 | `work/rebuild/guest/` | 组件清单和部署工具，见[说明](work/rebuild/guest/README.md) |
@@ -135,7 +139,7 @@ docker run --rm --privileged -v "$PWD:/src:ro" ubuntu:24.04 bash /src/work/tests
 work/tests/setup-resume.sh /path/to/ubuntu-24.04-wsl-amd64.wsl   # 安装中断后的继续和重装，需要 Docker 和 pwsh
 ```
 
-在 Windows 上另外运行 `powershell.exe -NoProfile -File .\work\tests\Test-ProxyRestart.ps1`。GitHub Actions 还会在真实的 Windows 和 WSL 2 上运行 `Test-Windows.ps1`，覆盖安装、面板、隔离、导入、应用安装和更新。它会改动系统，只适合一次性机器。
+在 Windows 上另外运行 `powershell.exe -NoProfile -File .\work\tests\Test-ProxyRestart.ps1` 和 `Test-Window.ps1`。GitHub Actions 还会在真实的 Windows 和 WSL 2 上运行 `Test-Windows.ps1`，覆盖安装、面板、隔离、导入、应用安装和更新。它会改动系统，只适合一次性机器。
 
 为了省时间，推送到分支时只运行和改动有关的测试，由 `work/tests/select-tests.py` 决定。推送到 `main`、拉取请求、在 Actions 页面手动运行，或者提交说明里带有 `[full]` 时，运行全部测试。合并到 `main` 之前请先用 `[full]` 运行一次。
 

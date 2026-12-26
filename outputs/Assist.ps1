@@ -1,5 +1,5 @@
 ﻿# Small jobs for the control panel and the launcher, so that nobody has to type commands.
-param([Parameter(Mandatory)][ValidateSet('node','wsl','nat','shortcut')][string]$Task)
+param([Parameter(Mandatory)][ValidateSet('node','webview2','wsl','nat','shortcut')][string]$Task)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $env:WSL_UTF8 = '1'
@@ -25,6 +25,18 @@ function Install-Node {
         $folder = [IO.Path]::GetFileNameWithoutExtension($entry.Groups[2].Value)
         foreach ($name in 'node.exe', 'LICENSE') { Copy-Item -LiteralPath (Join-Path $work "$folder/$name") -Destination $target -Force }
     } finally { Remove-Item -LiteralPath $work -Recurse -Force }
+}
+# Windows 11 and current Windows 10 have it. This installs it for the current user only.
+function Install-WebView {
+    $file = Join-Path ([IO.Path]::GetTempPath()) ('claude-wsl-webview2-' + [Guid]::NewGuid().ToString('N') + '.exe')
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $file
+        $signature = Get-AuthenticodeSignature -LiteralPath $file
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'WebView2 的签名不正确，没有安装。' }
+        $process = Start-Process -FilePath $file -ArgumentList '/silent', '/install' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "WebView2 没有装好（$($process.ExitCode)）。" }
+    } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
 }
 function Install-Wsl {
     # Windows asks for administrator rights. --no-distribution leaves the choice of Linux to setup.
@@ -55,6 +67,7 @@ function New-Shortcut {
 try {
     switch ($Task) {
         'node' { Install-Node }
+        'webview2' { Install-WebView }
         'wsl' { Install-Wsl }
         'nat' { Set-NatMode }
         'shortcut' { New-Shortcut }

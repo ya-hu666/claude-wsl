@@ -28,10 +28,16 @@ outputs/Start-T3-Claude-WSL.ps1
 outputs/Start-Trial-Desktop.ps1
 outputs/Start-WSL-Maintenance.ps1
 outputs/Update-Project.ps1
+outputs/Window.cs
+outputs/Window.ps1
 panel/config.cjs
 panel/index.html
 panel/server.cjs
 panel/system.cjs
+panel/webview2/LICENSE
+panel/webview2/Microsoft.Web.WebView2.Core.dll
+panel/webview2/Microsoft.Web.WebView2.WinForms.dll
+panel/webview2/WebView2Loader.dll
 README.md
 runtime/clash-groups.cjs
 runtime/prepare-proxy.cjs

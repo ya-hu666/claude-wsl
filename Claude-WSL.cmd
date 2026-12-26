@@ -62,14 +62,9 @@ call :launch_start Status
 goto finish
 :setup
 :panel
-where /q node.exe || "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0outputs\Assist.ps1" node
-where /q node.exe || goto node_failed
-rem One line: the panel can replace this file while it runs, and cmd.exe reads line by line.
-node.exe "%~dp0panel\server.cjs" & goto finish
-:node_failed
-echo.
-pause
-exit /b 1
+rem The window has a process of its own, so this console closes at once.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0outputs\Window.ps1" -Detach
+goto finish
 :reinstall
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0outputs\Setup.ps1" -Reinstall
 goto finish
