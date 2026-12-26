@@ -1,14 +1,46 @@
 #!/bin/bash
 set -euo pipefail
 export CLAUDE_TRIAL_BUS="$DBUS_SESSION_BUS_ADDRESS"
+export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 unset SESSION_MANAGER WAYLAND_DISPLAY
+# Only extend our stock panel. Keep customized layouts and existing trays intact.
+add_input_tray() {
+    local ids=/panels/panel-1/plugin-ids plugins
+    plugins=$(xfconf-query -c xfce4-panel -p "$ids" | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/ {print $1}') || return 1
+    [[ "$plugins" == $'1\n2\n3\n4' ]] || return 0
+    local id=1 expected
+    for expected in applicationsmenu tasklist separator clock; do
+        [[ $(xfconf-query -c xfce4-panel -p "/plugins/plugin-$id") == "$expected" ]] || return 0
+        id=$((id+1))
+    done
+    if xfconf-query -c xfce4-panel -p /plugins/plugin-5 >/dev/null 2>&1; then
+        [[ $(xfconf-query -c xfce4-panel -p /plugins/plugin-5) == systray ]] || return 0
+    else
+        xfconf-query -c xfce4-panel -p /plugins/plugin-5 -n -t string -s systray || return 1
+    fi
+    xfconf-query -c xfce4-panel -p "$ids" -a -t int -s 1 -t int -s 2 -t int -s 3 -t int -s 5 -t int -s 4
+}
+add_input_tray || echo 'Input tray unavailable. Ctrl+Space still works with Fcitx.' >&2
+shortcut="$HOME/Desktop/trial-input.desktop"
+if [[ -d "$HOME/Desktop" && ! -e "$shortcut" ]]; then
+    (set -C; umask 077; cat >"$shortcut" <<'EOF' && chmod 700 "$shortcut"
+[Desktop Entry]
+Type=Application
+Name=中英文输入设置
+Comment=在输入框按 Ctrl+空格 切换英文与中文拼音
+Icon=input-keyboard
+Exec=/usr/local/bin/claude-trial-app input-settings
+Terminal=false
+EOF
+    ) || echo 'Could not create input settings shortcut.' >&2
+fi
 /usr/local/libexec/claude-trial-geometry-sync >>"$XDG_RUNTIME_DIR/geometry-sync.log" 2>&1 &
 xfsettingsd --no-daemon &
 xfwm4 --compositor=off &
 sleep 0.6
 xfce4-panel --disable-wm-check &
-xfdesktop --disable-wm-check &
 env XDG_CONFIG_HOME="$HOME/.config" fcitx5 --disable=wayland,cloudpinyin --verbose=default=2 &
+xfdesktop --disable-wm-check &
 sleep 1
 thunar "$HOME/Downloads" &
 wait

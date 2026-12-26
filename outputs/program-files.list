@@ -201,3 +201,4 @@ work/tests/Test-Syntax.ps1
 work/tests/Test-Update.ps1
 work/tests/Test-Windows.ps1
 work/tests/vnc-auth.py
+work/tests/xfce-input.sh

@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+session=work/linux/claude-trial-session
+bash -n "$session"
+bash -n work/linux/claude-trial-app
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/Desktop/trial-input.desktop" "$tmp/panel"; rmdir "$tmp/Desktop" "$tmp"' EXIT
+export HOME="$tmp" DBUS_SESSION_BUS_ADDRESS=unix:path=/mock/xfce
+mkdir "$HOME/Desktop"
+xfconf-query() {
+    case "$4" in
+        /panels/panel-1/plugin-ids)
+            if [[ $# == 4 ]]; then printf 'Value is an array with 4 items:\n\n1\n2\n3\n4\n'
+            else echo "$*" >>"$tmp/panel"; fi ;;
+        /plugins/plugin-1) echo applicationsmenu ;;
+        /plugins/plugin-2) echo "${task:-tasklist}" ;;
+        /plugins/plugin-3) echo separator ;;
+        /plugins/plugin-4) echo clock ;;
+        /plugins/plugin-5) [[ $# -gt 4 ]] || echo systray ;;
+        *) return 1 ;;
+    esac
+}
+start_input() { source <(sed '/^\/usr\/local\/libexec\/claude-trial-geometry-sync/,$d' "$session"); }
+start_input
+[[ $GTK_IM_MODULE == fcitx && $QT_IM_MODULE == fcitx && $XMODIFIERS == @im=fcitx ]]
+[[ $CLAUDE_TRIAL_BUS == unix:path=/mock/xfce ]]
+grep -q 'input-settings' "$HOME/Desktop/trial-input.desktop"
+grep -q 'int -s 5 -t int -s 4' "$tmp/panel"
+echo custom >"$HOME/Desktop/trial-input.desktop"
+task=systray
+start_input
+[[ $(cat "$HOME/Desktop/trial-input.desktop") == custom ]]
+[[ $(wc -l <"$tmp/panel") == 1 ]]
+echo 'Xfce input checks passed'
