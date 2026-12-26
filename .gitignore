@@ -58,6 +58,7 @@ Thumbs.db
 .vscode/
 .idea/
 AGENTS.md
+!/AGENTS.md
 outputs/*.md
 work/linux/*audit*
 *.rdp

@@ -2,6 +2,7 @@
 .github/workflows/auto-merge.yml
 .github/workflows/test.yml
 .gitignore
+AGENTS.md
 Claude-WSL.cmd
 LICENSE
 outputs/Assist.ps1

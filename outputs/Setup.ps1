@@ -419,7 +419,7 @@ function Get-RemovalPlan([string]$Folder) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
         Assert-PlainPath $path
         # Common top-level names can belong to an unrelated project.
-        if ($relative -in 'README.md','LICENSE','.gitignore','.gitattributes','.github/workflows/test.yml','.github/workflows/auto-merge.yml') {
+        if ($relative -in 'AGENTS.md','README.md','LICENSE','.gitignore','.gitattributes','.github/workflows/test.yml','.github/workflows/auto-merge.yml') {
             $ours = Join-Path $root $relative
             if (!(Test-Path -LiteralPath $ours -PathType Leaf) -or (Get-FileHash -LiteralPath $ours).Hash -ne (Get-FileHash -LiteralPath $path).Hash) { continue }
         }
