@@ -559,6 +559,44 @@ proxy-groups:
   for (const other of ['', 'dm1lc3M6Ly9hYmM=', 'a: [']) assert.equal(groups.parse(Buffer.from(other)).groups.size, 0);
 });
 
+test('automatic upstream selection restores only the inline relays used by chained nodes', async t => {
+  const f = await fixture(t);
+  const content = Buffer.from(`
+proxies:
+  - {name: VPS, type: vless, dialer-proxy: Entry}
+proxy-providers:
+  subscription:
+    type: inline
+    payload:
+      - {name: JP 1, type: ss}
+      - {name: JP 2, type: ss}
+      - {name: JP 3, type: direct}
+      - {name: JP 4, type: vmess}
+      - {name: HK, type: ss}
+      - {name: JP 剩余流量, type: ss}
+  External: {type: http, url: https://invalid.example/, payload: [{name: JP 5, type: ss}]}
+  Unused: {type: inline, payload: [{name: Other, type: ss}]}
+proxy-groups:
+  - {name: Entry, type: select, use: [subscription, External], filter: '(?i)^jp', exclude-filter: '2$', exclude-type: vmess}
+  - {name: Empty, type: select, use: [subscription], filter: '^JP 3$'}
+  - {name: OtherGroup, type: select, use: [Unused]}
+`);
+  const parsed = require('../../runtime/clash-groups.cjs').parse(content);
+  assert.deepEqual([...parsed.nodes.keys()], ['VPS']);
+  assert.deepEqual([...parsed.groups.keys()], ['Entry', 'OtherGroup']);
+  const pending = { name: 'chain.yaml', content, nodes: [{ name: 'VPS' }], groups: [] };
+  require('../../panel/config.cjs').stage(path.join(f.dir, '../..'),
+    { ...input(), nodes: [], subscription: { node: '' } }, true, pending);
+  const config = generate(f.dir);
+  const [auto, entry] = config['proxy-groups'];
+  assert.deepEqual(auto.use, ['subscription']);
+  assert.equal(entry.name, 'Entry');
+  assert.equal(config['proxy-providers'].subscription.type, 'file');
+  assert.equal(Object.keys(config['proxy-providers']).length, 2);
+  assert.deepEqual(config['proxy-providers'][entry.use[0]], { type: 'inline', payload: [{ name: 'JP 1', type: 'ss' }] });
+  assert.deepEqual(config.rules, ['MATCH,Pinned exit']);
+});
+
 test('a new version is offered, installed and followed by the Linux files', async t => {
   const [old, next] = ['a'.repeat(40), 'b'.repeat(40)];
   let checks = 0;

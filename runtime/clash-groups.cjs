@@ -24,7 +24,8 @@ function patterns(text) {
   });
 }
 
-// { nodes: Map(name -> dialer), groups: Map(name -> { type, members, options }) }
+// Keep provider members separate from top-level nodes. A relay must not become
+// a candidate for automatic selection just because a group uses it.
 // Subscriptions in other formats, such as base64 links, have no groups.
 function parse(content) {
   const empty = { nodes: new Map(), groups: new Map() };
@@ -33,19 +34,24 @@ function parse(content) {
   if (!isObject(data)) return empty;
   const notice = new RegExp(NOTICE, 'i');
   const nodes = new Map();
-  for (const p of list(data.proxies)) {
-    if (!isObject(p) || p.name === undefined || LOCAL_TYPES.includes(String(p.type).toLowerCase()) || notice.test(p.name) || RESERVED.has(String(p.name))) continue;
+  const usable = p => isObject(p) && p.name !== undefined && !LOCAL_TYPES.includes(String(p.type).toLowerCase()) &&
+    !notice.test(p.name) && !RESERVED.has(String(p.name));
+  for (const p of list(data.proxies).filter(usable)) {
     nodes.set(String(p.name), p['dialer-proxy'] ? String(p['dialer-proxy']) : null);
+  }
+  // Never import provider URLs, file paths, overrides or health checks.
+  const inline = new Map();
+  for (const [name, provider] of Object.entries(data['proxy-providers'] ?? {})) {
+    if (provider?.type === 'inline' && Array.isArray(provider.payload))
+      inline.set(name, provider.payload.filter(usable));
   }
   const raw = new Map(list(data['proxy-groups']).filter(g => isObject(g) && g.name !== undefined && TYPES.includes(g.type) &&
     !RESERVED.has(String(g.name)) && !nodes.has(String(g.name))).map(g => [String(g.name), g]));
 
-  const every = g => {
-    if (!g['include-all'] && !g['include-all-proxies']) return [];
-    let names = [...nodes.keys()];
-    if (g.filter) names = [...new Set(patterns(g.filter).flatMap(r => names.filter(n => r.test(n))))];
+  const select = (g, entries, name) => {
+    if (g.filter) entries = [...new Set(patterns(g.filter).flatMap(r => entries.filter(p => r.test(name(p)))))];
     const excluded = patterns(g['exclude-filter']);
-    return names.filter(n => !excluded.some(r => r.test(n)));
+    return entries.filter(p => !excluded.some(r => r.test(name(p))));
   };
   const groups = new Map();
   const visiting = new Set();
@@ -55,11 +61,18 @@ function parse(content) {
     if (!raw.has(name) || visiting.has(name)) return false;
     visiting.add(name);
     const g = raw.get(name);
-    let members = [];
-    try { members = [...new Set([...list(g.proxies).map(String), ...every(g)])].filter(m => nodes.has(m) || add(m)); } catch {} // An unsupported expression.
+    let members = [], payload = [];
+    try {
+      const all = g['include-all'] || g['include-all-proxies'] ? select(g, [...nodes.keys()], n => n) : [];
+      const sources = g['include-all'] || g['include-all-providers'] ? [...inline.keys()] : list(g.use);
+      const excluded = String(g['exclude-type'] ?? '').toLowerCase().split('|');
+      payload = [...new Set(sources)].flatMap(key => select(g, inline.get(key) ?? [], p => p.name))
+        .filter(p => !excluded.includes(String(p.type).toLowerCase()));
+      members = [...new Set([...list(g.proxies).map(String), ...all])].filter(m => nodes.has(m) || add(m));
+    } catch {} // An unsupported expression.
     visiting.delete(name);
-    if (members.length) groups.set(name, { type: g.type, members, options: options(g) });
-    return members.length > 0;
+    if (members.length || payload.length) groups.set(name, { type: g.type, members, payload, options: options(g) });
+    return groups.has(name);
   };
   for (const name of raw.keys()) add(name);
   // The order of the file, not of the traversal.
@@ -87,14 +100,24 @@ function options(g) {
 // its own name: "dialer-proxy" and ordered members can only refer to such names.
 function rebuild({ nodes, groups }, names) {
   const result = new Map();
+  const providers = {};
   const visit = name => {
     if (result.has(name)) return;
     if (groups.has(name)) {
-      const { type, members, options } = groups.get(name);
-      const plain = members.every(m => nodes.has(m));
+      const { type, members, payload, options } = groups.get(name);
+      const plain = !payload.length && members.every(m => nodes.has(m));
       // Expressions keep the order. Reading the nodes directly lets mihomo check them as soon
       // as they are loaded; groups between them would be checked too early.
-      result.set(name, { name, type, ...(plain ? { use: ['subscription'], filter: members.map(only).join('`') } : { proxies: members }), ...options });
+      const group = { name, type, ...options };
+      result.set(name, group);
+      if (plain) Object.assign(group, { use: ['subscription'], filter: members.map(only).join('`') });
+      else if (members.length) group.proxies = members;
+      if (payload.length) {
+        const key = 'inline-' + result.size;
+        providers[key] = { type: 'inline', payload };
+        group.use = [key];
+        for (const p of payload) if (p['dialer-proxy']) visit(p['dialer-proxy']);
+      }
       for (const member of members) if (!plain) visit(member); else if (nodes.get(member)) visit(nodes.get(member));
     } else if (nodes.has(name)) {
       result.set(name, { name, type: 'select', use: ['subscription'], filter: only(name) });
@@ -103,7 +126,7 @@ function rebuild({ nodes, groups }, names) {
     // Anything else stays unknown to mihomo, which then refuses the connection.
   };
   names.forEach(visit);
-  return [...result.values()];
+  return { groups: [...result.values()], providers };
 }
 
 module.exports = { NOTICE, LOCAL_TYPES, only, parse, rebuild };

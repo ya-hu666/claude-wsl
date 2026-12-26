@@ -76,7 +76,7 @@ async function readContent(exe, content) {
       if (answer?.proxies) {
         const notice = new RegExp(groups.NOTICE, 'i');
         const nodes = answer.proxies.filter(p => !groups.LOCAL_TYPES.includes(p.type.toLowerCase()) && !notice.test(p.name)).map(p => ({ name: p.name, type: p.type }));
-        if (nodes.length) return { nodes, groups: [...groups.parse(content).groups].map(([name, g]) => ({ name, type: g.type, count: g.members.length })) };
+        if (nodes.length) return { nodes, groups: [...groups.parse(content).groups].map(([name, g]) => ({ name, type: g.type, count: g.members.length + g.payload.length })) };
         break;
       }
     }

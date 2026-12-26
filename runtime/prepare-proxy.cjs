@@ -78,7 +78,7 @@ async function main() {
     throw new Error('Invalid exit configuration; refusing to use the approved exit.');
   if (checkOnly) return;
   // Automatic selection can use every node, so every chain must be complete.
-  const helpers = !subscription ? [] : clash.rebuild(parsed, exitNode ? [exitNode] : subscription.node ? [subscription.node]
+  const { groups: helpers, providers } = !subscription ? { groups: [] } : clash.rebuild(parsed, exitNode ? [exitNode] : subscription.node ? [subscription.node]
     : [...new Set([...parsed.nodes.values()].filter(Boolean))]);
   if (!exitNode) proxies.push({...exit, name: targetName, ...(node ? { 'dialer-proxy': node.name } : {})});
   const config = {
@@ -108,7 +108,7 @@ async function main() {
         : [`https://1.1.1.1/dns-query#${targetName}`],
     },
     proxies,
-    ...(subscription ? { 'proxy-providers': { subscription: { type: 'file', path: './' + subscription.file, 'health-check': { enable: true, lazy: false, ...probe } } } } : {}),
+    ...(subscription ? { 'proxy-providers': { subscription: { type: 'file', path: './' + subscription.file, 'health-check': { enable: true, lazy: false, ...probe } }, ...providers } } : {}),
     ...(exitNode ? { 'proxy-groups': [chosen(targetName, exitNode), ...helpers] }
       : multi && node ? { 'proxy-groups': [node, ...helpers] } : {}),
     rules: [`MATCH,${targetName}`],
